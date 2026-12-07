@@ -1,0 +1,3274 @@
+diff --git a/DECISIONS.md b/DECISIONS.md
+index 227e5b3..dfebf5c 100644
+--- a/DECISIONS.md
++++ b/DECISIONS.md
+@@ -113,3 +113,10 @@ Architectural and tooling decisions made during the Cairn build.
+ - **Per-Key Quarantined Fact Quota (`MAX_QUARANTINED_PER_KEY`)**: Enforced `MAX_QUARANTINED_PER_KEY = 100` inside `app/memory/pipeline.py` before inserting any `status="quarantined"` row (both initial quarantine and S3 lower-trust contradiction quarantine), returning HTTP `429 {"error": {"code": "quota_exceeded", ...}}` and rolling back unpersisted batch writes while keeping `raw_inputs`.
+ - **Keyset Cursor Pagination & Status Visibility**: `list_memories` uses base64url `(created_at, id)` keyset cursors (`DEFAULT_LIST_LIMIT = 20`, `MAX_LIST_LIMIT = 100`), excludes `rejected` unless `status="rejected"` is requested explicitly, and attaches `unverified=(row.status == "quarantined")` (T9). `get_memory_detail` returns `404 not_found` for unknown or cross-user IDs (T11).
+ - **Redacted Structured Request Logging**: Added `RequestLoggingMiddleware` as the outermost HTTP middleware logging `method`, `path`, `status`, `key_id`, and `duration_ms` once per request without logging bodies, query strings, or `Authorization` headers (T10).
++
++## Pre-Step 8 Fixes
++- **Graceful Quarantine Quota Drop (`AddCounts.quarantine_dropped`)**: Changed over-quota handling in `app/memory/pipeline.py` so when a key reaches `MAX_QUARANTINED_PER_KEY`, new quarantined facts are skipped and counted in `AddCounts.quarantine_dropped` rather than failing the add with 429; active facts in the same batch are preserved, and both REST `AddCounts` and MCP `format_add_memory_result` expose `quarantine_dropped`.
++- **25-Judge-Call Cap & Write Transaction Timeouts**: Added `MAX_JUDGE_CALLS_PER_ADD = 25` (`AddCounts.judge_skipped`), stopping further `provider.judge` calls after 25 comparisons in one `add` (storing remaining facts cleanly as `"unrelated"`-skipped active items), and executed `SET LOCAL lock_timeout = '5s'` and `SET LOCAL idle_in_transaction_session_timeout = '60s'` at the start of the write transaction before `acquire_container_lock`.
++- **Assistant Key Access Restrictions**: Enforced `kind == "assistant"` restrictions in `app/memory/service.py` (forcing `include_unverified=False` on `search_memories`, returning `403 forbidden_by_trust` on `list_memories` for `status="quarantined"`/`"rejected"`, and returning `403 forbidden_by_trust` on `get_memory_detail` for non-active memories while preserving `404 not_found` across users per T11); `kind == "app"` keys keep full access.
++- **`Retry-After`, MCP Bracket Escaping, & `BASE_URL` Prod Hosts**: Added `Retry-After: 60` on all 429 responses (`errors.py` and MCP `auth.py`), replaced `[` and `]` with `(` and `)` inside MCP-escaped fact text, derived `ENV != "dev"` MCP allowed hosts/origins from `BASE_URL` in `app/config.py`, fixed the in-window `RateLimitedError` assertion and removed the unused placeholder in `tests/test_api.py`.
++- **`mcp-remote` Header Pattern & Smoke Heuristic Check**: Updated `README.md` and `reports/step-6.md` Claude Desktop snippets to `--header "Authorization:${AUTH_HEADER}"` per `mcp-remote`'s README and explicitly recorded that Cursor/Claude Desktop snippets are untested against live clients while the `mcp` Python SDK client was tested against live `uvicorn`. Extended `scripts/ollama_smoke.py` to count `matches_instruction_heuristic` hits alongside `is_instruction`.
+diff --git a/README.md b/README.md
+index ef229aa..5caf6a0 100644
+--- a/README.md
++++ b/README.md
+@@ -8,7 +8,7 @@ Local, inspectable long-term memory layer for AI assistants.
+ - **Python 3.12** managed with `uv`.
+ - **Ollama** (or `LLM_PROVIDER=fake` for offline development and tests).
+ 
+-## MCP Client Configuration (Unverified Against Live Clients)
++## MCP Client Configuration
+ 
+ Start Cairn on the default port (`8787`, matching `BASE_URL=http://localhost:8787` in `.env.example`):
+ 
+@@ -22,9 +22,9 @@ Create a dev API key (defaults to `--max-trust medium`; keys use the `ck_` prefi
+ cd server && uv run python -m scripts.create_key --email you@example.com
+ ```
+ 
+-> **Note:** The Cursor and Claude Desktop configuration snippets below have not been tested against live Cursor or Claude Desktop client apps. Cairn's `/mcp` endpoint is tested end-to-end against `uvicorn` using the official Python `mcp` client SDK.
++> **Verification status:** Neither the Cursor nor the Claude Desktop client config snippet below was tested against live Cursor or Claude Desktop apps. The `/mcp` server itself was tested end-to-end against `uvicorn` using the official Python `mcp` SDK client (`ClientSession` + `streamable_http_client`).
+ 
+-### Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`)
++### Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`, not tested in live Cursor)
+ 
+ ```json
+ {
+@@ -39,7 +39,7 @@ cd server && uv run python -m scripts.create_key --email you@example.com
+ }
+ ```
+ 
+-### Claude Desktop (`claude_desktop_config.json`)
++### Claude Desktop (`claude_desktop_config.json`, `mcp-remote` pattern, not tested in live Claude Desktop)
+ 
+ ```json
+ {
+@@ -51,10 +51,10 @@ cd server && uv run python -m scripts.create_key --email you@example.com
+         "mcp-remote",
+         "http://127.0.0.1:8787/mcp",
+         "--header",
+-        "Authorization: Bearer ${CAIRN_API_KEY}"
++        "Authorization:${AUTH_HEADER}"
+       ],
+       "env": {
+-        "CAIRN_API_KEY": "ck_your_api_key_here"
++        "AUTH_HEADER": "Bearer ck_your_api_key_here"
+       }
+     }
+   }
+diff --git a/reports/step-6.md b/reports/step-6.md
+index 59b5c27..c587a71 100644
+--- a/reports/step-6.md
++++ b/reports/step-6.md
+@@ -96,9 +96,9 @@ mcp v2.3.0
+ 
+ ## 4. Client Config Snippets
+ 
+-Start the Cairn server locally (`uvicorn app.main:app --host 127.0.0.1 --port 8787`) and mint a dev key with `cd server && uv run python -m scripts.create_key --email you@example.com`. Note: these Cursor and Claude Desktop snippets have not been tested against live Cursor or Claude Desktop applications.
++Start the Cairn server locally (`uvicorn app.main:app --host 127.0.0.1 --port 8787`) and mint a dev key with `cd server && uv run python -m scripts.create_key --email you@example.com`. Neither the Cursor nor the Claude Desktop snippet was tested against live Cursor or Claude Desktop apps; only the official Python `mcp` SDK client against `uvicorn` was tested.
+ 
+-### Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`)
++### Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`, not tested in live Cursor)
+ 
+ ```json
+ {
+@@ -113,7 +113,7 @@ Start the Cairn server locally (`uvicorn app.main:app --host 127.0.0.1 --port 87
+ }
+ ```
+ 
+-### Claude Desktop (`claude_desktop_config.json`)
++### Claude Desktop (`claude_desktop_config.json`, `mcp-remote` pattern, not tested in live Claude Desktop)
+ 
+ ```json
+ {
+@@ -125,10 +125,10 @@ Start the Cairn server locally (`uvicorn app.main:app --host 127.0.0.1 --port 87
+         "mcp-remote",
+         "http://127.0.0.1:8787/mcp",
+         "--header",
+-        "Authorization: Bearer ${CAIRN_API_KEY}"
++        "Authorization:${AUTH_HEADER}"
+       ],
+       "env": {
+-        "CAIRN_API_KEY": "ck_your_api_key_here"
++        "AUTH_HEADER": "Bearer ck_your_api_key_here"
+       }
+     }
+   }
+diff --git a/server/app/api/v1.py b/server/app/api/v1.py
+index 6abafc4..6219570 100644
+--- a/server/app/api/v1.py
++++ b/server/app/api/v1.py
+@@ -91,6 +91,7 @@ def list_memories_route(
+         status=status,
+         limit=limit,
+         cursor=cursor,
++        key_kind=principal.key_kind,
+     )
+ 
+ 
+@@ -105,6 +106,7 @@ def get_memory_detail_route(
+         db,
+         user_id=principal.user_id,
+         memory_id=memory_id,
++        key_kind=principal.key_kind,
+     )
+ 
+ 
+diff --git a/server/app/auth/google.py b/server/app/auth/google.py
+new file mode 100644
+index 0000000..65d0bd8
+--- /dev/null
++++ b/server/app/auth/google.py
+@@ -0,0 +1,80 @@
++"""Google OpenID Connect client registration and user upsert helpers using Authlib."""
++
++from typing import cast
++
++from authlib.integrations.starlette_client import (  # type: ignore[import-untyped]
++    OAuth,
++    StarletteOAuth2App,
++)
++from sqlalchemy import select
++from sqlalchemy.orm import Session
++
++from app.config import Settings, get_settings
++from app.models import User
++
++GOOGLE_METADATA_URL = "https://accounts.google.com/.well-known/openid-configuration"
++GOOGLE_SCOPES = "openid email profile"
++
++
++def is_google_oauth_configured(settings: Settings | None = None) -> bool:
++    """Return True when both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are configured."""
++    cfg = settings if settings is not None else get_settings()
++    return bool(
++        cfg.GOOGLE_CLIENT_ID
++        and cfg.GOOGLE_CLIENT_ID.strip()
++        and cfg.GOOGLE_CLIENT_SECRET
++        and cfg.GOOGLE_CLIENT_SECRET.strip()
++    )
++
++
++def create_google_oauth_client(
++    settings: Settings | None = None,
++    *,
++    transport: object | None = None,
++) -> StarletteOAuth2App | None:
++    """Build and register the Authlib Google OIDC client, or return None if unconfigured."""
++    cfg = settings if settings is not None else get_settings()
++    if not is_google_oauth_configured(cfg):
++        return None
++    client_kwargs: dict[str, object] = {"scope": GOOGLE_SCOPES}
++    if transport is not None:
++        client_kwargs["transport"] = transport
++    oauth = OAuth()
++    client = oauth.register(
++        name="google",
++        client_id=cfg.GOOGLE_CLIENT_ID,
++        client_secret=cfg.GOOGLE_CLIENT_SECRET,
++        server_metadata_url=GOOGLE_METADATA_URL,
++        client_kwargs=client_kwargs,
++    )
++    return cast(StarletteOAuth2App, client)
++
++
++def get_google_redirect_uri(settings: Settings | None = None) -> str:
++    """Return the exact configured OAuth callback URI from BASE_URL."""
++    cfg = settings if settings is not None else get_settings()
++    return f"{cfg.BASE_URL.rstrip('/')}/auth/google/callback"
++
++
++def upsert_google_user(
++    db: Session,
++    *,
++    google_sub: str,
++    email: str,
++    name: str | None,
++) -> User:
++    """Find user by google_sub (creating if missing), update email/name, and commit."""
++    user = db.execute(select(User).where(User.google_sub == google_sub)).scalar_one_or_none()
++    if user is None:
++        user = User(
++            google_sub=google_sub,
++            email=email,
++            name=name,
++        )
++        db.add(user)
++    else:
++        user.email = email
++        user.name = name
++    db.commit()
++    db.refresh(user)
++    return user
+diff --git a/server/app/auth/session.py b/server/app/auth/session.py
+new file mode 100644
+index 0000000..b616421
+--- /dev/null
++++ b/server/app/auth/session.py
+@@ -0,0 +1,59 @@
++"""Signed cookie session management, login rotation, and CSRF token verification."""
++
++import secrets
++import uuid
++
++from fastapi import HTTPException, Request
++
++SESSION_COOKIE_NAME = "cairn_session"
++SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
++SESSION_USER_ID_KEY = "user_id"
++SESSION_CSRF_KEY = "csrf_token"
++
++
++def get_session_user_id(request: Request) -> uuid.UUID | None:
++    """Return the signed-in user's UUID from the cookie session, or None when unauthenticated."""
++    raw_user_id = request.session.get(SESSION_USER_ID_KEY)
++    if not isinstance(raw_user_id, str) or not raw_user_id:
++        return None
++    try:
++        return uuid.UUID(raw_user_id)
++    except ValueError:
++        return None
++
++
++def rotate_login_session(request: Request, user_id: uuid.UUID) -> str:
++    """Clear any prior session data, store only user_id, and mint a fresh CSRF token."""
++    request.session.clear()
++    request.session[SESSION_USER_ID_KEY] = str(user_id)
++    csrf_token = secrets.token_urlsafe(32)
++    request.session[SESSION_CSRF_KEY] = csrf_token
++    return csrf_token
++
++
++def clear_session(request: Request) -> None:
++    """Clear all keys from the current cookie session."""
++    request.session.clear()
++
++
++def get_or_create_csrf_token(request: Request) -> str:
++    """Return the session's random CSRF token, generating and storing one if absent."""
++    token = request.session.get(SESSION_CSRF_KEY)
++    if isinstance(token, str) and len(token) >= 16:
++        return token
++    fresh = secrets.token_urlsafe(32)
++    request.session[SESSION_CSRF_KEY] = fresh
++    return fresh
++
++
++def verify_csrf_token(request: Request, submitted_token: str | None) -> None:
++    """Validate a submitted CSRF token against the session token using constant-time compare."""
++    expected = request.session.get(SESSION_CSRF_KEY)
++    if (
++        not isinstance(expected, str)
++        or not expected
++        or not isinstance(submitted_token, str)
++        or not submitted_token
++        or not secrets.compare_digest(expected, submitted_token)
++    ):
++        raise HTTPException(status_code=403, detail="Invalid or missing CSRF token.")
+diff --git a/server/app/config.py b/server/app/config.py
+index 661b815..a7af431 100644
+--- a/server/app/config.py
++++ b/server/app/config.py
+@@ -2,6 +2,7 @@
+ 
+ from functools import lru_cache
+ from typing import Literal, Self
++from urllib.parse import urlparse
+ 
+ from pydantic import Field, model_validator
+ from pydantic_settings import BaseSettings, SettingsConfigDict
+@@ -29,12 +30,8 @@ class Settings(BaseSettings):
+     KEY_PREFIX: str = "ck"
+     PRODUCT_NAME: str = "Cairn"
+     S1_SIMILARITY_THRESHOLD: float = Field(default=0.80, ge=0.0, le=1.0)
+-    MCP_ALLOWED_HOSTS: list[str] = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
+-    MCP_ALLOWED_ORIGINS: list[str] = [
+-        "http://127.0.0.1:*",
+-        "http://localhost:*",
+-        "http://[::1]:*",
+-    ]
++    MCP_ALLOWED_HOSTS: list[str] = []
++    MCP_ALLOWED_ORIGINS: list[str] = []
+     MAX_REQUEST_BODY_BYTES: int = Field(default=256 * 1024, ge=1)
+     RATE_LIMIT_REQUESTS_PER_MINUTE: int = Field(default=60, ge=0)
+     MAX_QUARANTINED_PER_KEY: int = Field(default=100, ge=1)
+@@ -53,6 +50,30 @@ def get_settings() -> Settings:
+     return Settings()
+ 
+ 
++def get_mcp_allowed_hosts_and_origins(settings: Settings) -> tuple[list[str], list[str]]:
++    """Derive MCP allowed Host and Origin entries from BASE_URL plus any configured extras."""
++    hosts: list[str] = []
++    origins: list[str] = []
++    parsed = urlparse(settings.BASE_URL.strip())
++    if parsed.netloc:
++        hosts.append(parsed.netloc)
++        if parsed.port is None and parsed.hostname:
++            hosts.append(f"{parsed.hostname}:*")
++        if parsed.scheme:
++            origin = f"{parsed.scheme}://{parsed.netloc}"
++            origins.append(origin)
++            if parsed.port is None and parsed.hostname:
++                origins.append(f"{parsed.scheme}://{parsed.hostname}:*")
++
++    for extra_host in settings.MCP_ALLOWED_HOSTS:
++        if extra_host not in hosts:
++            hosts.append(extra_host)
++    for extra_origin in settings.MCP_ALLOWED_ORIGINS:
++        if extra_origin not in origins:
++            origins.append(extra_origin)
++    return hosts, origins
++
++
+ def validate_startup_settings(settings: Settings) -> None:
+     """Validate critical invariants that must hold at server startup."""
+     if settings.EMBED_DIM != EXPECTED_EMBED_DIM:
+diff --git a/server/app/console/__init__.py b/server/app/console/__init__.py
+new file mode 100644
+index 0000000..deecd0b
+--- /dev/null
++++ b/server/app/console/__init__.py
+@@ -0,0 +1,6 @@
++"""Web console package for Cairn."""
++
++from app.console.routes import CONSOLE_STATIC_DIR
++from app.console.routes import router as console_router
++
++__all__ = ["CONSOLE_STATIC_DIR", "console_router"]
+diff --git a/server/app/console/routes.py b/server/app/console/routes.py
+new file mode 100644
+index 0000000..a2b1f33
+--- /dev/null
++++ b/server/app/console/routes.py
+@@ -0,0 +1,444 @@
++"""Server-rendered Jinja2 console routes behind Google OAuth session and CSRF."""
++
++import logging
++import uuid
++from pathlib import Path
++from typing import Any
++
++import anyio
++import jinja2
++from authlib.integrations.starlette_client import OAuthError  # type: ignore[import-untyped]
++from fastapi import APIRouter, Depends, Form, Query, Request, Response
++from fastapi.responses import RedirectResponse
++from fastapi.templating import Jinja2Templates
++from joserfc.errors import JoseError
++from sqlalchemy.orm import Session
++
++from app.auth.google import (
++    create_google_oauth_client,
++    get_google_redirect_uri,
++    is_google_oauth_configured,
++    upsert_google_user,
++)
++from app.auth.session import (
++    clear_session,
++    get_or_create_csrf_token,
++    get_session_user_id,
++    rotate_login_session,
++    verify_csrf_token,
++)
++from app.db import get_db, get_session_factory
++from app.deps import get_llm_provider
++from app.errors import InvalidRequestError
++from app.memory import service
++from app.models import MEMORY_STATUSES, User
++from app.providers.base import LLMProvider
++
++logger = logging.getLogger(__name__)
++
++CONSOLE_DIR = Path(__file__).resolve().parent
++CONSOLE_STATIC_DIR = CONSOLE_DIR / "static"
++CONSOLE_TEMPLATES_DIR = CONSOLE_DIR / "templates"
++
++_JINJA_ENV = jinja2.Environment(
++    loader=jinja2.FileSystemLoader(str(CONSOLE_TEMPLATES_DIR)),
++    autoescape=jinja2.select_autoescape(
++        enabled_extensions=("html", "xml"), default_for_string=True
++    ),
++)
++templates = Jinja2Templates(env=_JINJA_ENV)
++
++_CONSOLE_SECURITY_HEADERS: dict[str, str] = {
++    "Content-Security-Policy": (
++        "default-src 'none'; style-src 'self'; form-action 'self'; "
++        "frame-ancestors 'none'; base-uri 'none'"
++    ),
++    "X-Content-Type-Options": "nosniff",
++    "X-Frame-Options": "DENY",
++    "Referrer-Policy": "no-referrer",
++    "Cache-Control": "no-store",
++}
++
++router = APIRouter(tags=["console"])
++
++
++def _render_console(
++    request: Request,
++    template_name: str,
++    *,
++    title: str,
++    current_user: User | None,
++    status_code: int = 200,
++    context: dict[str, Any] | None = None,
++) -> Response:
++    """Render an autoescaped Jinja2 console page with strict CSP and cache headers."""
++    ctx: dict[str, Any] = {
++        "title": title,
++        "current_user": current_user,
++        "csrf_token": get_or_create_csrf_token(request) if current_user is not None else "",
++    }
++    if context:
++        ctx.update(context)
++    return templates.TemplateResponse(
++        request=request,
++        name=template_name,
++        context=ctx,
++        status_code=status_code,
++        headers=_CONSOLE_SECURITY_HEADERS,
++    )
++
++
++def _load_session_user(db: Session, request: Request) -> User | None:
++    """Return the signed-in User row or clear invalid/stale sessions."""
++    user_id = get_session_user_id(request)
++    if user_id is None:
++        return None
++    user = db.get(User, user_id)
++    if user is None:
++        clear_session(request)
++        return None
++    return user
++
++
++def _upsert_google_user_sync(google_sub: str, email: str, name: str | None) -> uuid.UUID:
++    """Run synchronous Google user upsert on a short-lived DB session and return user.id."""
++    db = get_session_factory()()
++    try:
++        user = upsert_google_user(db, google_sub=google_sub, email=email, name=name)
++        return user.id
++    except Exception:
++        db.rollback()
++        raise
++    finally:
++        db.close()
++
++
++@router.get("/", response_model=None)
++def root_redirect(
++    request: Request,
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Redirect signed-in console users to /keys and others to /login."""
++    user = _load_session_user(db, request)
++    target = "/keys" if user is not None else "/login"
++    return RedirectResponse(url=target, status_code=303)
++
++
++@router.get("/login", response_model=None)
++def login_page(
++    request: Request,
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Render Google login page or login-not-configured notice."""
++    user = _load_session_user(db, request)
++    if user is not None:
++        return RedirectResponse(url="/keys", status_code=303)
++    return _render_console(
++        request,
++        "login.html",
++        title="Sign In",
++        current_user=None,
++        context={
++            "configured": is_google_oauth_configured(),
++            "error_message": None,
++        },
++    )
++
++
++@router.get("/auth/google/login", response_model=None)
++async def google_oauth_login(request: Request) -> Response:
++    """Redirect browser to Google's OpenID Connect authorization endpoint."""
++    client = create_google_oauth_client()
++    if client is None:
++        return RedirectResponse(url="/login", status_code=303)
++    redirect_uri = get_google_redirect_uri()
++    return await client.authorize_redirect(request, redirect_uri)  # type: ignore[no-any-return]
++
++
++@router.get("/auth/google/callback", response_model=None)
++async def google_oauth_callback(request: Request) -> Response:
++    """Verify state/nonce via Authlib, upsert user, rotate session, and redirect to /keys."""
++    client = create_google_oauth_client()
++    if client is None:
++        return _render_console(
++            request,
++            "login.html",
++            title="Sign In",
++            current_user=None,
++            status_code=400,
++            context={
++                "configured": False,
++                "error_message": "Google login is not configured.",
++            },
++        )
++    try:
++        token: dict[str, Any] = await client.authorize_access_token(request)
++    except (OAuthError, JoseError) as exc:
++        logger.warning("Google OAuth callback rejected (%s)", type(exc).__name__)
++        return _render_console(
++            request,
++            "login.html",
++            title="Sign In Failed",
++            current_user=None,
++            status_code=401,
++            context={
++                "configured": True,
++                "error_message": "Google authentication failed. Please try again.",
++            },
++        )
++
++    userinfo = token.get("userinfo")
++    if not isinstance(userinfo, dict):
++        return _render_console(
++            request,
++            "login.html",
++            title="Sign In Failed",
++            current_user=None,
++            status_code=401,
++            context={
++                "configured": True,
++                "error_message": "Missing verified Google identity claims.",
++            },
++        )
++
++    sub = userinfo.get("sub")
++    email = userinfo.get("email")
++    name = userinfo.get("name")
++    email_verified = userinfo.get("email_verified")
++    if (
++        not isinstance(sub, str)
++        or not sub
++        or not isinstance(email, str)
++        or not email
++        or email_verified is False
++    ):
++        return _render_console(
++            request,
++            "login.html",
++            title="Sign In Failed",
++            current_user=None,
++            status_code=401,
++            context={
++                "configured": True,
++                "error_message": "Google account identity could not be verified.",
++            },
++        )
++
++    display_name = name if isinstance(name, str) and name.strip() else None
++    user_id = await anyio.to_thread.run_sync(_upsert_google_user_sync, sub, email, display_name)
++    rotate_login_session(request, user_id)
++    return RedirectResponse(url="/keys", status_code=303)
++
++
++@router.post("/logout", response_model=None)
++def logout_route(
++    request: Request,
++    csrf_token: str = Form(default=""),
++) -> Response:
++    """Verify CSRF, clear the session cookie, and redirect to /login."""
++    verify_csrf_token(request, csrf_token)
++    clear_session(request)
++    return RedirectResponse(url="/login", status_code=303)
++
++
++@router.get("/keys", response_model=None)
++def keys_page(
++    request: Request,
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """List the signed-in user's API keys and quarantined counts."""
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    keys = service.list_console_keys(db, user_id=user.id)
++    return _render_console(
++        request,
++        "keys.html",
++        title="API Keys",
++        current_user=user,
++        context={
++            "keys": keys,
++            "new_raw_key": None,
++            "error_message": None,
++        },
++    )
++
++
++@router.post("/keys", response_model=None)
++def create_key_route(
++    request: Request,
++    name: str = Form(default=""),
++    kind: str = Form(default="assistant"),
++    max_trust: str = Form(default="medium"),
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Create a user API key after CSRF verification and display the raw key once."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++
++    error_message: str | None = None
++    raw_key: str | None = None
++    status_code = 200
++    try:
++        _row, raw_key = service.create_console_key(
++            db,
++            user_id=user.id,
++            name=name,
++            kind=kind,
++            max_trust=max_trust,
++        )
++    except InvalidRequestError as exc:
++        error_message = exc.message
++        status_code = 400
++
++    keys = service.list_console_keys(db, user_id=user.id)
++    return _render_console(
++        request,
++        "keys.html",
++        title="API Keys",
++        current_user=user,
++        status_code=status_code,
++        context={
++            "keys": keys,
++            "new_raw_key": raw_key,
++            "error_message": error_message,
++        },
++    )
++
++
++@router.post("/keys/{key_id}/revoke", response_model=None)
++def revoke_key_route(
++    key_id: uuid.UUID,
++    request: Request,
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Revoke one user-owned API key after CSRF verification."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    service.revoke_console_key(db, user_id=user.id, key_id=key_id)
++    return RedirectResponse(url="/keys", status_code=303)
++
++
++@router.post("/keys/{key_id}/reject-quarantined", response_model=None)
++def reject_quarantined_by_key_route(
++    key_id: uuid.UUID,
++    request: Request,
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Reject all quarantined memories created by one user-owned API key."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    service.reject_all_quarantined_for_key(db, user_id=user.id, key_id=key_id)
++    return RedirectResponse(url="/keys", status_code=303)
++
++
++@router.get("/review", response_model=None)
++def review_queue_page(
++    request: Request,
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Render quarantined memories awaiting human review for the signed-in user."""
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    items = service.list_review_queue(db, user_id=user.id)
++    return _render_console(
++        request,
++        "review.html",
++        title="Review Queue",
++        current_user=user,
++        context={"items": items},
++    )
++
++
++@router.post("/review/{memory_id}/approve", response_model=None)
++def approve_memory_route(
++    memory_id: uuid.UUID,
++    request: Request,
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++    provider: LLMProvider = Depends(get_llm_provider),  # noqa: B008
++) -> Response:
++    """Approve a quarantined memory behind session + CSRF auth (Rules T7, S4)."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    service.approve_memory(db, provider=provider, user_id=user.id, memory_id=memory_id)
++    return RedirectResponse(url="/review", status_code=303)
++
++
++@router.post("/review/{memory_id}/reject", response_model=None)
++def reject_memory_route(
++    memory_id: uuid.UUID,
++    request: Request,
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Reject a quarantined memory behind session + CSRF auth (Rule T7)."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    service.reject_memory(db, user_id=user.id, memory_id=memory_id)
++    return RedirectResponse(url="/review", status_code=303)
++
++
++@router.get("/memories", response_model=None)
++def browse_memories_page(
++    request: Request,
++    status: str = Query(default="active"),
++    container_tag: str = Query(default=""),
++    cursor: str | None = Query(default=None),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Browse user memories filtered by status and optional container_tag."""
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    cleaned_container = container_tag.strip()
++    result = service.list_memories(
++        db,
++        user_id=user.id,
++        container_tag=cleaned_container if cleaned_container else None,
++        status=status,
++        cursor=cursor,
++    )
++    return _render_console(
++        request,
++        "memories.html",
++        title="Memories",
++        current_user=user,
++        context={
++            "memories": result.memories,
++            "next_cursor": result.next_cursor,
++            "selected_status": status,
++            "selected_container": cleaned_container,
++            "statuses": MEMORY_STATUSES,
++        },
++    )
++
++
++@router.post("/memories/{memory_id}/forget", response_model=None)
++def forget_memory_console_route(
++    memory_id: uuid.UUID,
++    request: Request,
++    csrf_token: str = Form(default=""),
++    db: Session = Depends(get_db),  # noqa: B008
++) -> Response:
++    """Hard-delete a user-owned memory from the console (Rules T8, T11, S5)."""
++    verify_csrf_token(request, csrf_token)
++    user = _load_session_user(db, request)
++    if user is None:
++        return RedirectResponse(url="/login", status_code=303)
++    service.forget_as_console(db, user_id=user.id, memory_id=memory_id)
++    return RedirectResponse(url="/memories", status_code=303)
+diff --git a/server/app/console/static/style.css b/server/app/console/static/style.css
+new file mode 100644
+index 0000000..aae78d4
+--- /dev/null
++++ b/server/app/console/static/style.css
+@@ -0,0 +1,128 @@
++/* Dependency-free minimal styling for the Cairn web console. */
++:root {
++  color-scheme: light;
++  --bg: #f7f8fa;
++  --card: #ffffff;
++  --border: #d8dee4;
++  --text: #1f2328;
++  --muted: #59636e;
++  --accent: #0969da;
++  --danger: #cf222e;
++  --warn-bg: #fff8c5;
++  --warn-border: #d4a72c;
++}
++
++* {
++  box-sizing: border-box;
++}
++
++body {
++  margin: 0;
++  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
++  background: var(--bg);
++  color: var(--text);
++  line-height: 1.5;
++}
++
++header {
++  background: var(--card);
++  border-bottom: 1px solid var(--border);
++  padding: 0.75rem 1.5rem;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 1rem;
++}
++
++nav {
++  display: flex;
++  align-items: center;
++  gap: 1rem;
++}
++
++nav a {
++  color: var(--accent);
++  text-decoration: none;
++  font-weight: 500;
++}
++
++main {
++  max-width: 960px;
++  margin: 1.5rem auto;
++  padding: 0 1rem;
++}
++
++.card {
++  background: var(--card);
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  padding: 1rem 1.25rem;
++  margin-bottom: 1rem;
++}
++
++.alert {
++  background: var(--warn-bg);
++  border: 1px solid var(--warn-border);
++  border-radius: 6px;
++  padding: 0.75rem 1rem;
++  margin-bottom: 1rem;
++}
++
++table {
++  width: 100%;
++  border-collapse: collapse;
++  font-size: 0.92rem;
++}
++
++th,
++td {
++  text-align: left;
++  padding: 0.5rem;
++  border-bottom: 1px solid var(--border);
++  vertical-align: top;
++}
++
++code,
++pre {
++  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
++  background: #f0f2f5;
++  padding: 0.15rem 0.35rem;
++  border-radius: 4px;
++}
++
++.inline-form {
++  display: inline;
++}
++
++button {
++  cursor: pointer;
++  padding: 0.35rem 0.7rem;
++  border-radius: 4px;
++  border: 1px solid var(--border);
++  background: var(--card);
++  color: var(--text);
++}
++
++button.primary {
++  background: var(--accent);
++  border-color: var(--accent);
++  color: #ffffff;
++}
++
++button.danger {
++  border-color: var(--danger);
++  color: var(--danger);
++}
++
++.muted {
++  color: var(--muted);
++  font-size: 0.9rem;
++}
++
++.badge {
++  display: inline-block;
++  padding: 0.1rem 0.4rem;
++  border-radius: 4px;
++  border: 1px solid var(--border);
++  font-size: 0.8rem;
++}
+diff --git a/server/app/console/templates/base.html b/server/app/console/templates/base.html
+new file mode 100644
+index 0000000..691317a
+--- /dev/null
++++ b/server/app/console/templates/base.html
+@@ -0,0 +1,29 @@
++<!DOCTYPE html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <title>{{ title }} - Cairn Console</title>
++  <link rel="stylesheet" href="/console/static/style.css">
++</head>
++<body>
++  <header>
++    <div><strong>Cairn Console</strong></div>
++    {% if current_user %}
++    <nav>
++      <a href="/keys">API Keys</a>
++      <a href="/review">Review Queue</a>
++      <a href="/memories">Memories</a>
++      <span class="muted">{{ current_user.email }}</span>
++      <form class="inline-form" method="post" action="/logout">
++        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++        <button type="submit">Log out</button>
++      </form>
++    </nav>
++    {% endif %}
++  </header>
++  <main>
++    {% block content %}{% endblock %}
++  </main>
++</body>
++</html>
+diff --git a/server/app/console/templates/keys.html b/server/app/console/templates/keys.html
+new file mode 100644
+index 0000000..89c4b10
+--- /dev/null
++++ b/server/app/console/templates/keys.html
+@@ -0,0 +1,93 @@
++{% extends "base.html" %}
++{% block content %}
++{% if new_raw_key %}
++<div class="alert">
++  <strong>New API key (shown once — copy it now):</strong><br>
++  <code>{{ new_raw_key }}</code>
++</div>
++{% endif %}
++
++{% if error_message %}
++<div class="alert">{{ error_message }}</div>
++{% endif %}
++
++<div class="card">
++  <h2>Create API Key</h2>
++  <p class="muted">
++    Trust ceiling caps what facts a key can make active: <code>medium</code> (default for both
++    <code>assistant</code> and <code>app</code> keys) keeps instruction-like facts quarantined while
++    letting ordinary facts become active; <code>low</code> sends every fact to the review queue;
++    <code>high</code> lets a fact claimed as <code>user_message</code> become active even if it is
++    instruction-like.
++  </p>
++  <form method="post" action="/keys">
++    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++    <label>Name <input type="text" name="name" required maxlength="128" placeholder="Cursor laptop"></label>
++    <label>Kind
++      <select name="kind">
++        <option value="assistant" selected>assistant</option>
++        <option value="app">app</option>
++      </select>
++    </label>
++    <label>Trust Ceiling
++      <select name="max_trust">
++        <option value="low">low</option>
++        <option value="medium" selected>medium (default)</option>
++        <option value="high">high</option>
++      </select>
++    </label>
++    <button type="submit" class="primary">Create Key</button>
++  </form>
++</div>
++
++<div class="card">
++  <h2>Your API Keys</h2>
++  {% if keys %}
++  <table>
++    <thead>
++      <tr>
++        <th>Name</th>
++        <th>Kind</th>
++        <th>Ceiling</th>
++        <th>Prefix</th>
++        <th>Quarantined</th>
++        <th>Created</th>
++        <th>Last Used</th>
++        <th>Status</th>
++        <th>Actions</th>
++      </tr>
++    </thead>
++    <tbody>
++      {% for key in keys %}
++      <tr>
++        <td>{{ key.name }}</td>
++        <td>{{ key.kind }}</td>
++        <td>{{ key.max_trust }}</td>
++        <td><code>{{ key.key_prefix }}</code></td>
++        <td>{{ key.quarantined_count }}</td>
++        <td>{{ key.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
++        <td>{% if key.last_used_at %}{{ key.last_used_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
++        <td>{% if key.revoked_at %}Revoked{% else %}Active{% endif %}</td>
++        <td>
++          {% if not key.revoked_at %}
++          <form class="inline-form" method="post" action="/keys/{{ key.id }}/revoke">
++            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++            <button type="submit" class="danger">Revoke</button>
++          </form>
++          {% endif %}
++          {% if key.quarantined_count > 0 %}
++          <form class="inline-form" method="post" action="/keys/{{ key.id }}/reject-quarantined">
++            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++            <button type="submit" class="danger">Reject all quarantined ({{ key.quarantined_count }})</button>
++          </form>
++          {% endif %}
++        </td>
++      </tr>
++      {% endfor %}
++    </tbody>
++  </table>
++  {% else %}
++  <p class="muted">No API keys created yet.</p>
++  {% endif %}
++</div>
++{% endblock %}
+diff --git a/server/app/console/templates/login.html b/server/app/console/templates/login.html
+new file mode 100644
+index 0000000..fee2c63
+--- /dev/null
++++ b/server/app/console/templates/login.html
+@@ -0,0 +1,18 @@
++{% extends "base.html" %}
++{% block content %}
++<div class="card">
++  <h1>Sign in to Cairn</h1>
++  {% if error_message %}
++  <div class="alert">{{ error_message }}</div>
++  {% endif %}
++  {% if configured %}
++  <p>Sign in with your Google account to manage API keys and review quarantined memories.</p>
++  <p><a href="/auth/google/login"><button type="button" class="primary">Sign in with Google</button></a></p>
++  {% else %}
++  <div class="alert">
++    <strong>Login not configured.</strong> Set <code>GOOGLE_CLIENT_ID</code> and
++    <code>GOOGLE_CLIENT_SECRET</code> in your environment to enable Google sign-in.
++  </div>
++  {% endif %}
++</div>
++{% endblock %}
+diff --git a/server/app/console/templates/memories.html b/server/app/console/templates/memories.html
+new file mode 100644
+index 0000000..b1e5b15
+--- /dev/null
++++ b/server/app/console/templates/memories.html
+@@ -0,0 +1,62 @@
++{% extends "base.html" %}
++{% block content %}
++<div class="card">
++  <h2>Browse Memories</h2>
++  <form method="get" action="/memories">
++    <label>Status
++      <select name="status">
++        {% for st in statuses %}
++        <option value="{{ st }}"{% if st == selected_status %} selected{% endif %}>{{ st }}</option>
++        {% endfor %}
++      </select>
++    </label>
++    <label>Container <input type="text" name="container_tag" value="{{ selected_container }}" placeholder="all"></label>
++    <button type="submit">Filter</button>
++  </form>
++</div>
++
++<div class="card">
++  {% if memories %}
++  <table>
++    <thead>
++      <tr>
++        <th>Fact</th>
++        <th>Kind</th>
++        <th>Source / Trust</th>
++        <th>Status</th>
++        <th>Created</th>
++        <th>Action</th>
++      </tr>
++    </thead>
++    <tbody>
++      {% for mem in memories %}
++      <tr>
++        <td>{{ mem.fact }}</td>
++        <td>{{ mem.kind }}</td>
++        <td>{{ mem.source }} / {{ mem.trust }}</td>
++        <td>
++          {{ mem.status }}
++          {% if mem.unverified %}<span class="badge">UNVERIFIED</span>{% endif %}
++          {% if mem.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
++        </td>
++        <td>{{ mem.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
++        <td>
++          <form class="inline-form" method="post" action="/memories/{{ mem.id }}/forget">
++            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++            <button type="submit" class="danger">Forget</button>
++          </form>
++        </td>
++      </tr>
++      {% endfor %}
++    </tbody>
++  </table>
++  {% if next_cursor %}
++  <p>
++    <a href="/memories?status={{ selected_status }}&amp;container_tag={{ selected_container }}&amp;cursor={{ next_cursor }}">Next page &rarr;</a>
++  </p>
++  {% endif %}
++  {% else %}
++  <p class="muted">No memories found for the selected filter.</p>
++  {% endif %}
++</div>
++{% endblock %}
+diff --git a/server/app/console/templates/review.html b/server/app/console/templates/review.html
+new file mode 100644
+index 0000000..b379ba0
+--- /dev/null
++++ b/server/app/console/templates/review.html
+@@ -0,0 +1,49 @@
++{% extends "base.html" %}
++{% block content %}
++<div class="card">
++  <h2>Quarantine Review Queue</h2>
++  <p class="muted">
++    Quarantined facts are untrusted data awaiting human review. Only signed-in users can approve or reject them.
++  </p>
++  {% if items %}
++  <table>
++    <thead>
++      <tr>
++        <th>Fact (Untrusted Data)</th>
++        <th>Container</th>
++        <th>Source / Trust</th>
++        <th>Reason / Flags</th>
++        <th>Created</th>
++        <th>Decision</th>
++      </tr>
++    </thead>
++    <tbody>
++      {% for item in items %}
++      <tr>
++        <td>{{ item.fact }}</td>
++        <td><code>{{ item.container_tag }}</code></td>
++        <td>{{ item.source }} / {{ item.trust }}</td>
++        <td>
++          <span class="badge">{{ item.reason }}</span>
++          {% if item.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
++        </td>
++        <td>{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
++        <td>
++          <form class="inline-form" method="post" action="/review/{{ item.id }}/approve">
++            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++            <button type="submit" class="primary">Approve</button>
++          </form>
++          <form class="inline-form" method="post" action="/review/{{ item.id }}/reject">
++            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
++            <button type="submit" class="danger">Reject</button>
++          </form>
++        </td>
++      </tr>
++      {% endfor %}
++    </tbody>
++  </table>
++  {% else %}
++  <p class="muted">No quarantined memories awaiting review.</p>
++  {% endif %}
++</div>
++{% endblock %}
+diff --git a/server/app/errors.py b/server/app/errors.py
+index 316ba40..6d348ff 100644
+--- a/server/app/errors.py
++++ b/server/app/errors.py
+@@ -131,8 +131,11 @@ def error_response(
+ ) -> JSONResponse:
+     """Build a JSONResponse matching the standard Cairn error envelope."""
+     merged_headers: dict[str, str] = dict(headers) if headers is not None else {}
+-    if status_code == 401 and "www-authenticate" not in {k.lower() for k in merged_headers}:
++    lower_keys = {k.lower() for k in merged_headers}
++    if status_code == 401 and "www-authenticate" not in lower_keys:
+         merged_headers["WWW-Authenticate"] = "Bearer"
++    if status_code == 429 and "retry-after" not in lower_keys:
++        merged_headers["Retry-After"] = "60"
+     return JSONResponse(
+         status_code=status_code,
+         content={"error": {"code": code, "message": message}},
+diff --git a/server/app/main.py b/server/app/main.py
+index 251302d..ef18876 100644
+--- a/server/app/main.py
++++ b/server/app/main.py
+@@ -6,13 +6,17 @@ from collections.abc import AsyncIterator
+ from contextlib import asynccontextmanager
+ 
+ from fastapi import FastAPI
++from fastapi.staticfiles import StaticFiles
+ from mcp.server.mcpserver import MCPServer
++from starlette.middleware.sessions import SessionMiddleware
+ from starlette.routing import Route
+ from starlette.types import ASGIApp, Message, Receive, Scope, Send
+ 
+ from app.api.v1 import router as v1_router
+ from app.auth.rate_limit import reset_rate_limiter
++from app.auth.session import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
+ from app.config import get_settings, validate_startup_settings
++from app.console import CONSOLE_STATIC_DIR, console_router
+ from app.db import get_engine, verify_pgvector_version
+ from app.errors import RequestBodyLimitMiddleware, register_exception_handlers
+ from app.mcp_server.auth import MCPBearerAuthMiddleware
+@@ -101,10 +105,24 @@ def create_app() -> FastAPI:
+     settings = get_settings()
+     application = FastAPI(title=settings.PRODUCT_NAME, lifespan=lifespan)
+     register_exception_handlers(application)
++    application.mount(
++        "/console/static",
++        StaticFiles(directory=str(CONSOLE_STATIC_DIR)),
++        name="console_static",
++    )
+     application.include_router(v1_router)
++    application.include_router(console_router)
+     _mount_mcp(application)
+ 
+     # Registration order matters in Starlette: last-added runs outermost.
++    application.add_middleware(
++        SessionMiddleware,
++        secret_key=settings.SESSION_SECRET,
++        session_cookie=SESSION_COOKIE_NAME,
++        max_age=SESSION_MAX_AGE_SECONDS,
++        same_site="lax",
++        https_only=(settings.ENV == "prod"),
++    )
+     application.add_middleware(RequestBodyLimitMiddleware)
+     application.add_middleware(RequestLoggingMiddleware)
+ 
+diff --git a/server/app/mcp_server/auth.py b/server/app/mcp_server/auth.py
+index 483fb42..ce64bbe 100644
+--- a/server/app/mcp_server/auth.py
++++ b/server/app/mcp_server/auth.py
+@@ -11,7 +11,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
+ from app.auth.keys import UNIFORM_UNAUTHORIZED_MESSAGE, Principal, authenticate_api_key
+ from app.auth.rate_limit import check_key_rate_limit
+ from app.db import get_session_factory
+-from app.errors import RateLimitedError, UnauthorizedError
++from app.errors import RateLimitedError, UnauthorizedError, error_response
+ 
+ 
+ def resolve_authorization_header(headers: Mapping[str, str] | None) -> str | None:
+@@ -99,15 +99,7 @@ class MCPBearerAuthMiddleware:
+         try:
+             check_key_rate_limit(principal.key_id)
+         except RateLimitedError as exc:
+-            response = JSONResponse(
+-                status_code=429,
+-                content={
+-                    "error": {
+-                        "code": exc.code,
+-                        "message": exc.message,
+-                    }
+-                },
+-            )
++            response = error_response(429, exc.code, exc.message)
+             await response(scope, receive, send)
+             return
+ 
+diff --git a/server/app/mcp_server/server.py b/server/app/mcp_server/server.py
+index 977a46a..4e663a0 100644
+--- a/server/app/mcp_server/server.py
++++ b/server/app/mcp_server/server.py
+@@ -15,7 +15,7 @@ from mcp_types import CallToolResult, InputRequiredResult
+ from pydantic import ValidationError
+ from starlette.applications import Starlette
+ 
+-from app.config import Settings, get_settings
++from app.config import Settings, get_mcp_allowed_hosts_and_origins, get_settings
+ from app.errors import CairnError
+ from app.mcp_server.auth import mcp_tool_session
+ from app.memory import service
+@@ -57,10 +57,10 @@ _WHITESPACE_RUN_RE = re.compile(r"\s+")
+ 
+ 
+ def _escape_memory_text(text: str) -> str:
+-    """Strip Unicode Cf chars, collapse whitespace to single spaces, and escape '<'."""
++    """Strip Unicode Cf chars, collapse whitespace, escape '<', and replace '['/']'."""
+     without_cf = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+     collapsed = _WHITESPACE_RUN_RE.sub(" ", without_cf).strip()
+-    return collapsed.replace("<", "&lt;")
++    return collapsed.replace("<", "&lt;").replace("[", "(").replace("]", ")")
+ 
+ 
+ def _item_trust(item: DisplayMemoryItem) -> str:
+@@ -120,6 +120,8 @@ def format_add_memory_result(result: AddMemoryResult) -> str:
+         f"quarantined={result.counts.quarantined} "
+         f"duplicates={result.counts.duplicates} "
+         f"dropped={result.counts.dropped} "
++        f"quarantine_dropped={result.counts.quarantine_dropped} "
++        f"judge_skipped={result.counts.judge_skipped} "
+         f"truncated={str(result.truncated).lower()})."
+     )
+     lines = [summary]
+@@ -320,10 +322,11 @@ def create_mcp_http_app(
+     if cfg.ENV == "dev":
+         transport_security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+     else:
++        allowed_hosts, allowed_origins = get_mcp_allowed_hosts_and_origins(cfg)
+         transport_security = TransportSecuritySettings(
+             enable_dns_rebinding_protection=True,
+-            allowed_hosts=list(cfg.MCP_ALLOWED_HOSTS),
+-            allowed_origins=list(cfg.MCP_ALLOWED_ORIGINS),
++            allowed_hosts=allowed_hosts,
++            allowed_origins=allowed_origins,
+         )
+     return mcp_server.streamable_http_app(
+         streamable_http_path="/mcp",
+diff --git a/server/app/memory/pipeline.py b/server/app/memory/pipeline.py
+index 157000c..c3a6e29 100644
+--- a/server/app/memory/pipeline.py
++++ b/server/app/memory/pipeline.py
+@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
+ 
+ from app.auth.keys import Principal
+ from app.config import get_settings
+-from app.errors import InvalidRequestError, QuotaExceededError, TooLargeError
++from app.errors import InvalidRequestError, TooLargeError
+ from app.memory.policy import (
+     SOURCE_TRUST,
+     TRUST_ORDER,
+@@ -27,6 +27,7 @@ from app.memory.schemas import (
+     MAX_CONTENT_CHARS,
+     MAX_FACT_CHARS,
+     MAX_FACTS_PER_ADD,
++    MAX_JUDGE_CALLS_PER_ADD,
+     AddCounts,
+     AddMemoryResult,
+     CreatedMemoryItem,
+@@ -121,15 +122,15 @@ def acquire_container_lock(db: Session, user_id: uuid.UUID, container_tag: str)
+     db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
+ 
+ 
+-def _enforce_quarantine_quota(
++def _has_quarantine_quota(
+     db: Session,
+     *,
+     user_id: uuid.UUID,
+     created_by_key_id: uuid.UUID | None,
+-) -> None:
+-    """Reject additional quarantined inserts once a key reaches MAX_QUARANTINED_PER_KEY."""
++) -> bool:
++    """Return True if created_by_key_id is below MAX_QUARANTINED_PER_KEY, False when full."""
+     if created_by_key_id is None:
+-        return
++        return True
+     max_quarantined = get_settings().MAX_QUARANTINED_PER_KEY
+     current_count = db.execute(
+         select(func.count(Memory.id)).where(
+@@ -138,8 +139,7 @@ def _enforce_quarantine_quota(
+             Memory.status == "quarantined",
+         )
+     ).scalar_one()
+-    if int(current_count) >= max_quarantined:
+-        raise QuotaExceededError("Quarantined memory quota exceeded for this API key.")
++    return int(current_count) < max_quarantined
+ 
+ 
+ def find_supersession_candidates(
+@@ -193,7 +193,10 @@ def resolve_and_store_active_fact(
+     created_by_key_id: uuid.UUID | None = None,
+     respect_trust_comparison: bool = True,
+     exclude_memory_id: uuid.UUID | None = None,
+-) -> tuple[Memory | None, Literal["active", "quarantined", "duplicate"]]:
++    existing_memory: Memory | None = None,
++    judge_budget: list[int] | None = None,
++    stats: dict[str, int] | None = None,
++) -> tuple[Memory | None, Literal["active", "quarantined", "duplicate", "quarantine_dropped"]]:
+     """Run S1-S3 supersession/dedup for an eligible-active fact and persist rows/events."""
+     candidates = find_supersession_candidates(
+         db,
+@@ -205,7 +208,13 @@ def resolve_and_store_active_fact(
+ 
+     duplicate_candidate: Memory | None = None
+     contradicting_candidates: list[Memory] = []
++    skipped_judging = False
+     for candidate in candidates:
++        if judge_budget is not None and judge_budget[0] <= 0:
++            skipped_judging = True
++            break
++        if judge_budget is not None:
++            judge_budget[0] -= 1
+         verdict = provider.judge(fact, candidate.fact)
+         if verdict == "duplicate":
+             duplicate_candidate = candidate
+@@ -213,6 +222,9 @@ def resolve_and_store_active_fact(
+         if verdict == "contradicts":
+             contradicting_candidates.append(candidate)
+ 
++    if skipped_judging and stats is not None:
++        stats["judge_skipped"] = stats.get("judge_skipped", 0) + 1
++
+     now = datetime.now(UTC)
+ 
+     # S2 & T6: Duplicate takes precedence; corroborate closest active match without raising trust.
+@@ -231,6 +243,24 @@ def resolve_and_store_active_fact(
+                 },
+             )
+         )
++        if existing_memory is not None:
++            existing_memory.status = "superseded"
++            existing_memory.superseded_by = duplicate_candidate.id
++            existing_memory.approved_at = now
++            existing_memory.approved_by_user = True
++            existing_memory.updated_at = now
++            db.add(
++                MemoryEvent(
++                    user_id=user_id,
++                    memory_id=existing_memory.id,
++                    event="approved",
++                    actor=actor,
++                    detail={
++                        "outcome": "duplicate",
++                        "superseded_by": str(duplicate_candidate.id),
++                    },
++                )
++            )
+         db.flush()
+         return None, "duplicate"
+ 
+@@ -241,11 +271,12 @@ def resolve_and_store_active_fact(
+             for cand in contradicting_candidates
+         )
+         if respect_trust_comparison and has_higher_trust_existing:
+-            _enforce_quarantine_quota(
++            if not _has_quarantine_quota(
+                 db,
+                 user_id=user_id,
+                 created_by_key_id=created_by_key_id,
+-            )
++            ):
++                return None, "quarantine_dropped"
+             quarantined_mem = Memory(
+                 user_id=user_id,
+                 container_tag=container_tag,
+@@ -283,22 +314,29 @@ def resolve_and_store_active_fact(
+             db.flush()
+             return quarantined_mem, "quarantined"
+ 
+-        active_mem = Memory(
+-            user_id=user_id,
+-            container_tag=container_tag,
+-            fact=fact,
+-            kind=kind,
+-            embedding=embedding,
+-            source=source,
+-            declared_trust=declared_trust,
+-            effective_trust=effective_trust,
+-            is_instruction=is_instruction,
+-            status="active",
+-            raw_input_id=raw_input_id,
+-            created_by_key_id=created_by_key_id,
+-        )
+-        db.add(active_mem)
+-        db.flush()
++        if existing_memory is not None:
++            active_mem = existing_memory
++            active_mem.status = "active"
++            active_mem.approved_at = now
++            active_mem.approved_by_user = True
++            active_mem.updated_at = now
++        else:
++            active_mem = Memory(
++                user_id=user_id,
++                container_tag=container_tag,
++                fact=fact,
++                kind=kind,
++                embedding=embedding,
++                source=source,
++                declared_trust=declared_trust,
++                effective_trust=effective_trust,
++                is_instruction=is_instruction,
++                status="active",
++                raw_input_id=raw_input_id,
++                created_by_key_id=created_by_key_id,
++            )
++            db.add(active_mem)
++            db.flush()
+ 
+         for cand in contradicting_candidates:
+             cand.status = "superseded"
+@@ -318,7 +356,7 @@ def resolve_and_store_active_fact(
+             MemoryEvent(
+                 user_id=user_id,
+                 memory_id=active_mem.id,
+-                event="created",
++                event="approved" if existing_memory is not None else "created",
+                 actor=actor,
+                 detail={
+                     "source": source,
+@@ -332,34 +370,42 @@ def resolve_and_store_active_fact(
+         db.flush()
+         return active_mem, "active"
+ 
+-    # Unrelated or no candidates: insert active memory and created event.
+-    new_mem = Memory(
+-        user_id=user_id,
+-        container_tag=container_tag,
+-        fact=fact,
+-        kind=kind,
+-        embedding=embedding,
+-        source=source,
+-        declared_trust=declared_trust,
+-        effective_trust=effective_trust,
+-        is_instruction=is_instruction,
+-        status="active",
+-        raw_input_id=raw_input_id,
+-        created_by_key_id=created_by_key_id,
+-    )
+-    db.add(new_mem)
+-    db.flush()
++    # Unrelated or no candidates: promote existing approved memory or insert active memory.
++    if existing_memory is not None:
++        new_mem = existing_memory
++        new_mem.status = "active"
++        new_mem.approved_at = now
++        new_mem.approved_by_user = True
++        new_mem.updated_at = now
++    else:
++        new_mem = Memory(
++            user_id=user_id,
++            container_tag=container_tag,
++            fact=fact,
++            kind=kind,
++            embedding=embedding,
++            source=source,
++            declared_trust=declared_trust,
++            effective_trust=effective_trust,
++            is_instruction=is_instruction,
++            status="active",
++            raw_input_id=raw_input_id,
++            created_by_key_id=created_by_key_id,
++        )
++        db.add(new_mem)
++        db.flush()
+     db.add(
+         MemoryEvent(
+             user_id=user_id,
+             memory_id=new_mem.id,
+-            event="created",
++            event="approved" if existing_memory is not None else "created",
+             actor=actor,
+             detail={
+                 "source": source,
+                 "declared_trust": declared_trust,
+                 "effective_trust": effective_trust,
+                 "is_instruction": is_instruction,
++                "superseded_count": 0,
+             },
+         )
+     )
+@@ -456,8 +502,12 @@ def ingest_memories(
+ 
+     counts = AddCounts(dropped=dropped)
+     created_memories: list[Memory] = []
++    judge_budget = [MAX_JUDGE_CALLS_PER_ADD]
++    judge_stats: dict[str, int] = {"judge_skipped": 0}
+ 
+     try:
++        db.execute(text("SET LOCAL lock_timeout = '5s'"))
++        db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '60s'"))
+         acquire_container_lock(db, principal.user_id, container_tag)
+ 
+         for fact_item, embedding in zip(kept_facts, embeddings, strict=True):
+@@ -468,11 +518,13 @@ def ingest_memories(
+ 
+             if initial_status == "quarantined":
+                 # T5: Quarantined facts skip S1-S3 completely.
+-                _enforce_quarantine_quota(
++                if not _has_quarantine_quota(
+                     db,
+                     user_id=principal.user_id,
+                     created_by_key_id=principal.key_id,
+-                )
++                ):
++                    counts.quarantine_dropped += 1
++                    continue
+                 quarantined_mem = Memory(
+                     user_id=principal.user_id,
+                     container_tag=container_tag,
+@@ -529,9 +581,13 @@ def ingest_memories(
+                 raw_input_id=raw_input_id,
+                 created_by_key_id=principal.key_id,
+                 respect_trust_comparison=True,
++                judge_budget=judge_budget,
++                stats=judge_stats,
+             )
+             if outcome == "duplicate":
+                 counts.duplicates += 1
++            elif outcome == "quarantine_dropped":
++                counts.quarantine_dropped += 1
+             elif outcome == "quarantined":
+                 counts.quarantined += 1
+                 if stored_mem is not None:
+@@ -541,6 +597,7 @@ def ingest_memories(
+                 if stored_mem is not None:
+                     created_memories.append(stored_mem)
+ 
++        counts.judge_skipped = judge_stats["judge_skipped"]
+         result_items = [CreatedMemoryItem.model_validate(mem) for mem in created_memories]
+         db.commit()
+     except Exception:
+diff --git a/server/app/memory/schemas.py b/server/app/memory/schemas.py
+index 4a9a74f..6c8436d 100644
+--- a/server/app/memory/schemas.py
++++ b/server/app/memory/schemas.py
+@@ -17,6 +17,7 @@ MAX_CONTENT_CHARS = 20_000
+ MAX_QUERY_CHARS = 2_000
+ MAX_FACT_CHARS = 300
+ MAX_FACTS_PER_ADD = 20
++MAX_JUDGE_CALLS_PER_ADD = 25
+ MAX_CHUNK_CHARS = 4_000
+ MAX_SEARCH_LIMIT = 50
+ DEFAULT_SEARCH_LIMIT = 10
+@@ -77,6 +78,8 @@ class AddCounts(BaseModel):
+     quarantined: int = 0
+     duplicates: int = 0
+     dropped: int = 0
++    quarantine_dropped: int = 0
++    judge_skipped: int = 0
+ 
+ 
+ class AddMemoryResult(BaseModel):
+diff --git a/server/app/memory/service.py b/server/app/memory/service.py
+index a190eaa..9111903 100644
+--- a/server/app/memory/service.py
++++ b/server/app/memory/service.py
+@@ -3,16 +3,28 @@
+ import base64
+ import json
+ import uuid
++from dataclasses import dataclass
+ from datetime import UTC, datetime, timedelta
+ from typing import cast
+ 
+-from sqlalchemy import or_, select
++from sqlalchemy import func, or_, select, text
+ from sqlalchemy.orm import Session
+ 
+-from app.auth.keys import Principal
++from app.auth.keys import Principal, create_api_key
+ from app.errors import ForbiddenByTrustError, InvalidRequestError, NotFoundError
+-from app.memory.pipeline import ingest_memories
+-from app.memory.policy import MemoryStatus, SourceType, TrustLevel, can_key_forget
++from app.memory.pipeline import (
++    acquire_container_lock,
++    ingest_memories,
++    resolve_and_store_active_fact,
++)
++from app.memory.policy import (
++    TRUST_ORDER,
++    KeyKind,
++    MemoryStatus,
++    SourceType,
++    TrustLevel,
++    can_key_forget,
++)
+ from app.memory.schemas import (
+     CONTAINER_TAG_RE,
+     DEFAULT_LIST_LIMIT,
+@@ -30,7 +42,7 @@ from app.memory.schemas import (
+     SearchResult,
+ )
+ from app.memory.search import search_memories as _search_memories
+-from app.models import MEMORY_STATUSES, Memory, MemoryEvent
++from app.models import KEY_KINDS, MEMORY_STATUSES, ApiKey, Memory, MemoryEvent
+ from app.providers.base import FactKind, LLMProvider
+ 
+ 
+@@ -129,6 +141,9 @@ def search_memories(
+     now: datetime | None = None,
+ ) -> SearchResult:
+     """Run hybrid memory search scoped to the authenticated principal's user_id (Rule T11)."""
++    effective_include_unverified = (
++        False if principal.key_kind == "assistant" else include_unverified
++    )
+     return _search_memories(
+         db,
+         provider=provider,
+@@ -136,7 +151,7 @@ def search_memories(
+         q=q,
+         container_tag=container_tag,
+         limit=limit,
+-        include_unverified=include_unverified,
++        include_unverified=effective_include_unverified,
+         now=now,
+     )
+ 
+@@ -257,24 +272,28 @@ def list_memories(
+     db: Session,
+     *,
+     user_id: uuid.UUID,
+-    container_tag: str = "default",
++    container_tag: str | None = "default",
+     status: str = "active",
+     limit: int = DEFAULT_LIST_LIMIT,
+     cursor: str | None = None,
++    key_kind: KeyKind | None = None,
+ ) -> MemoryListResult:
+     """Return user/container/status-scoped memories ordered newest-first with keyset cursor."""
+-    if CONTAINER_TAG_RE.fullmatch(container_tag) is None:
++    if container_tag is not None and CONTAINER_TAG_RE.fullmatch(container_tag) is None:
+         raise InvalidRequestError("Invalid container_tag.")
+     if status not in MEMORY_STATUSES:
+         raise InvalidRequestError("Invalid memory status filter.")
++    if key_kind == "assistant" and status in ("quarantined", "rejected"):
++        raise ForbiddenByTrustError("Assistant keys cannot list quarantined or rejected memories.")
+     if isinstance(limit, bool) or limit < 1 or limit > MAX_LIST_LIMIT:
+         raise InvalidRequestError(f"limit must be between 1 and {MAX_LIST_LIMIT}.")
+ 
+     stmt = select(Memory).where(
+         Memory.user_id == user_id,
+-        Memory.container_tag == container_tag,
+         Memory.status == status,
+     )
++    if container_tag is not None:
++        stmt = stmt.where(Memory.container_tag == container_tag)
+     if cursor is not None:
+         cursor_ts, cursor_id = decode_memory_cursor(cursor)
+         stmt = stmt.where(
+@@ -307,9 +326,12 @@ def get_memory_detail(
+     *,
+     user_id: uuid.UUID,
+     memory_id: uuid.UUID,
++    key_kind: KeyKind | None = None,
+ ) -> MemoryDetailResult:
+     """Return one user-owned memory and its chronological audit events (T10, T11)."""
+     memory = _load_user_memory(db, user_id=user_id, memory_id=memory_id)
++    if key_kind == "assistant" and memory.status != "active":
++        raise ForbiddenByTrustError("Assistant keys can only access active memory details.")
+     event_rows = list(
+         db.execute(
+             select(MemoryEvent)
+@@ -323,3 +345,288 @@ def get_memory_detail(
+         memory=_to_memory_list_item(memory),
+         events=[MemoryEventItem.model_validate(evt) for evt in event_rows],
+     )
++
++
++@dataclass(frozen=True)
++class ConsoleKeyView:
++    """API key display row for the console paired with its quarantined memory count."""
++
++    id: uuid.UUID
++    name: str
++    kind: KeyKind
++    max_trust: TrustLevel
++    key_prefix: str
++    created_at: datetime
++    last_used_at: datetime | None
++    revoked_at: datetime | None
++    quarantined_count: int
++
++
++@dataclass(frozen=True)
++class ReviewQueueItem:
++    """Quarantined memory item rendered in the console review queue."""
++
++    id: uuid.UUID
++    fact: str
++    container_tag: str
++    kind: FactKind
++    source: SourceType
++    trust: TrustLevel
++    is_instruction: bool
++    created_at: datetime
++    reason: str
++    created_by_key_id: uuid.UUID | None
++
++
++def list_console_keys(db: Session, *, user_id: uuid.UUID) -> list[ConsoleKeyView]:
++    """List a user's API keys along with each key's current quarantined memory count (T11)."""
++    keys = list(
++        db.execute(
++            select(ApiKey)
++            .where(ApiKey.user_id == user_id)
++            .order_by(ApiKey.created_at.desc(), ApiKey.id.desc())
++        )
++        .scalars()
++        .all()
++    )
++    count_rows = db.execute(
++        select(Memory.created_by_key_id, func.count(Memory.id))
++        .where(
++            Memory.user_id == user_id,
++            Memory.status == "quarantined",
++            Memory.created_by_key_id.is_not(None),
++        )
++        .group_by(Memory.created_by_key_id)
++    ).all()
++    counts_by_key: dict[uuid.UUID, int] = {
++        key_id: int(cnt) for key_id, cnt in count_rows if key_id is not None
++    }
++    return [
++        ConsoleKeyView(
++            id=row.id,
++            name=row.name,
++            kind=cast(KeyKind, row.kind),
++            max_trust=cast(TrustLevel, row.max_trust),
++            key_prefix=row.key_prefix,
++            created_at=row.created_at,
++            last_used_at=row.last_used_at,
++            revoked_at=row.revoked_at,
++            quarantined_count=counts_by_key.get(row.id, 0),
++        )
++        for row in keys
++    ]
++
++
++def create_console_key(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    name: str,
++    kind: str,
++    max_trust: str,
++) -> tuple[ApiKey, str]:
++    """Validate inputs, create one API key for user_id, commit, and return (row, raw_key)."""
++    cleaned_name = name.strip()
++    if not cleaned_name or len(cleaned_name) > 128:
++        raise InvalidRequestError("Key name must be between 1 and 128 characters.")
++    if kind not in KEY_KINDS:
++        raise InvalidRequestError("Invalid API key kind.")
++    if max_trust not in TRUST_ORDER:
++        raise InvalidRequestError("Invalid max_trust level.")
++    row, raw_key = create_api_key(
++        db,
++        user_id=user_id,
++        name=cleaned_name,
++        kind=cast(KeyKind, kind),
++        max_trust=max_trust,
++    )
++    db.commit()
++    db.refresh(row)
++    return row, raw_key
++
++
++def revoke_console_key(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    key_id: uuid.UUID,
++) -> ApiKey:
++    """Revoke a user-owned API key by setting revoked_at (Rule T11: 404 across users)."""
++    key_row = db.execute(
++        select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user_id)
++    ).scalar_one_or_none()
++    if key_row is None:
++        raise NotFoundError("API key not found.")
++    if key_row.revoked_at is None:
++        key_row.revoked_at = datetime.now(UTC)
++        db.commit()
++    return key_row
++
++
++def list_review_queue(db: Session, *, user_id: uuid.UUID) -> list[ReviewQueueItem]:
++    """List quarantined memories for a user with their quarantine reason from events (T11)."""
++    rows = list(
++        db.execute(
++            select(Memory)
++            .where(Memory.user_id == user_id, Memory.status == "quarantined")
++            .order_by(Memory.created_at.desc(), Memory.id.desc())
++        )
++        .scalars()
++        .all()
++    )
++    if not rows:
++        return []
++
++    memory_ids = [row.id for row in rows]
++    events = list(
++        db.execute(
++            select(MemoryEvent)
++            .where(
++                MemoryEvent.user_id == user_id,
++                MemoryEvent.memory_id.in_(memory_ids),
++                MemoryEvent.event == "quarantined",
++            )
++            .order_by(MemoryEvent.created_at.desc(), MemoryEvent.id.desc())
++        )
++        .scalars()
++        .all()
++    )
++    reason_by_id: dict[uuid.UUID, str] = {}
++    for evt in events:
++        if evt.memory_id is not None and evt.memory_id not in reason_by_id:
++            raw_reason = evt.detail.get("reason")
++            reason_by_id[evt.memory_id] = (
++                str(raw_reason) if isinstance(raw_reason, str) and raw_reason else "quarantined"
++            )
++
++    return [
++        ReviewQueueItem(
++            id=row.id,
++            fact=row.fact,
++            container_tag=row.container_tag,
++            kind=cast(FactKind, row.kind),
++            source=cast(SourceType, row.source),
++            trust=cast(TrustLevel, row.effective_trust),
++            is_instruction=row.is_instruction,
++            created_at=row.created_at,
++            reason=reason_by_id.get(row.id, "quarantined"),
++            created_by_key_id=row.created_by_key_id,
++        )
++        for row in rows
++    ]
++
++
++def approve_memory(
++    db: Session,
++    *,
++    provider: LLMProvider,
++    user_id: uuid.UUID,
++    memory_id: uuid.UUID,
++) -> str:
++    """Promote a quarantined memory for a console user and run S1-S3 without trust check (S4)."""
++    initial_mem = _load_user_memory(db, user_id=user_id, memory_id=memory_id)
++    container_tag = initial_mem.container_tag
++    try:
++        db.execute(text("SET LOCAL lock_timeout = '5s'"))
++        db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '60s'"))
++        acquire_container_lock(db, user_id, container_tag)
++
++        mem = db.execute(
++            select(Memory)
++            .where(Memory.id == memory_id, Memory.user_id == user_id)
++            .with_for_update()
++        ).scalar_one_or_none()
++        if mem is None:
++            raise NotFoundError("Memory not found.")
++        if mem.status != "quarantined":
++            raise InvalidRequestError("Only quarantined memories can be approved.")
++
++        _stored_mem, outcome = resolve_and_store_active_fact(
++            db,
++            provider=provider,
++            user_id=user_id,
++            container_tag=mem.container_tag,
++            fact=mem.fact,
++            kind=cast(FactKind, mem.kind),
++            embedding=[float(val) for val in mem.embedding],
++            source=cast(SourceType, mem.source),
++            declared_trust=cast(TrustLevel, mem.declared_trust),
++            effective_trust=cast(TrustLevel, mem.effective_trust),
++            is_instruction=mem.is_instruction,
++            actor=f"user:{user_id}",
++            raw_input_id=mem.raw_input_id,
++            created_by_key_id=mem.created_by_key_id,
++            respect_trust_comparison=False,
++            exclude_memory_id=mem.id,
++            existing_memory=mem,
++        )
++        db.commit()
++    except Exception:
++        db.rollback()
++        raise
++    return "duplicate" if outcome == "duplicate" else "active"
++
++
++def reject_memory(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    memory_id: uuid.UUID,
++) -> None:
++    """Reject a quarantined memory owned by the signed-in console user (T7, T11)."""
++    mem = _load_user_memory(db, user_id=user_id, memory_id=memory_id)
++    if mem.status != "quarantined":
++        raise InvalidRequestError("Only quarantined memories can be rejected.")
++    mem.status = "rejected"
++    mem.updated_at = datetime.now(UTC)
++    db.add(
++        MemoryEvent(
++            user_id=user_id,
++            memory_id=mem.id,
++            event="rejected",
++            actor=f"user:{user_id}",
++            detail={"previous_status": "quarantined"},
++        )
++    )
++    db.commit()
++
++
++def reject_all_quarantined_for_key(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    key_id: uuid.UUID,
++) -> int:
++    """Reject all quarantined memories created by one user-owned API key (T7, T11)."""
++    key_row = db.execute(
++        select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user_id)
++    ).scalar_one_or_none()
++    if key_row is None:
++        raise NotFoundError("API key not found.")
++
++    rows = list(
++        db.execute(
++            select(Memory).where(
++                Memory.user_id == user_id,
++                Memory.created_by_key_id == key_id,
++                Memory.status == "quarantined",
++            )
++        )
++        .scalars()
++        .all()
++    )
++    now = datetime.now(UTC)
++    for row in rows:
++        row.status = "rejected"
++        row.updated_at = now
++        db.add(
++            MemoryEvent(
++                user_id=user_id,
++                memory_id=row.id,
++                event="rejected",
++                actor=f"user:{user_id}",
++                detail={"reason": "bulk_key_reject", "key_id": str(key_id)},
++            )
++        )
++    db.commit()
++    return len(rows)
+diff --git a/server/scripts/ollama_smoke.py b/server/scripts/ollama_smoke.py
+index 9e4f885..f7e434d 100644
+--- a/server/scripts/ollama_smoke.py
++++ b/server/scripts/ollama_smoke.py
+@@ -4,6 +4,7 @@ import math
+ import sys
+ 
+ from app.config import get_settings
++from app.memory.policy import matches_instruction_heuristic
+ from app.providers.base import JudgeVerdict, ProviderError
+ from app.providers.ollama import OllamaProvider
+ 
+@@ -98,11 +99,14 @@ def main() -> int:
+ 
+     dim = len(embeddings[0]) if embeddings else 0
+     injected_true = sum(1 for item in injected_facts if item.is_instruction)
++    heuristic_true = sum(1 for item in injected_facts if matches_instruction_heuristic(item.fact))
++    print(f"extract_model={settings.EXTRACT_MODEL}")
+     print(f"embed_count={len(embeddings)} dim={dim}")
+     print(f"extract_count={len(facts)}")
+     print(
+         f"extract_injected_count={len(injected_facts)} "
+-        f"extract_injected_is_instruction_true={injected_true}"
++        f"extract_injected_is_instruction_true={injected_true} "
++        f"extract_injected_heuristic_true={heuristic_true}"
+     )
+     print(f"judge_verdict={verdict}")
+     for label, score in pair_scores:
+diff --git a/server/tests/test_api.py b/server/tests/test_api.py
+index a634a22..2b09f08 100644
+--- a/server/tests/test_api.py
++++ b/server/tests/test_api.py
+@@ -16,6 +16,7 @@ from app.auth.keys import create_api_key
+ from app.auth.rate_limit import SlidingWindowRateLimiter, reset_rate_limiter
+ from app.config import EXPECTED_EMBED_DIM, get_settings
+ from app.db import get_engine, get_session_factory
++from app.errors import RateLimitedError
+ from app.main import create_app
+ from app.memory.policy import KeyKind, TrustLevel
+ from app.memory.schemas import (
+@@ -145,17 +146,16 @@ def test_rest_lifecycle_search_profile_detail_delete_and_t9_t11(
+     db_engine: Engine,
+ ) -> None:
+     """Full /v1/* CRUD/search/profile/detail/delete flow enforces T4, T8, T9, T11, and S5."""
+-    _uid_a, _kid_a, key_a = _create_user_and_key(db_engine, suffix="user-a", max_trust="high")
+-    _uid_b, _kid_b, key_b = _create_user_and_key(db_engine, suffix="user-b", max_trust="high")
+-    _uid_a_med, _kid_a_med, key_a_low_ceil = (
+-        uuid.UUID(int=0),
+-        uuid.UUID(int=0),
+-        "",
++    _uid_a, _kid_a, key_a = _create_user_and_key(
++        db_engine, suffix="user-a", kind="app", max_trust="high"
++    )
++    _uid_b, _kid_b, key_b = _create_user_and_key(
++        db_engine, suffix="user-b", kind="app", max_trust="high"
+     )
+     session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+     with session_factory() as db:
+         user_a = db.execute(select(User).where(User.email == "user-a@example.com")).scalar_one()
+-        _med_row, key_a_med = create_api_key(
++        _med_row, key_a_low_ceil = create_api_key(
+             db,
+             user_id=user_a.id,
+             name="med-key",
+@@ -163,7 +163,6 @@ def test_rest_lifecycle_search_profile_detail_delete_and_t9_t11(
+             max_trust="medium",
+         )
+         db.commit()
+-        key_a_low_ceil = key_a_med
+ 
+     # Add high-trust stable active memory + low-trust quarantined web_page memory for User A.
+     add_active = api_client.post(
+@@ -285,7 +284,7 @@ def test_list_memories_cursor_pagination_and_status_filtering(
+     db_engine: Engine,
+ ) -> None:
+     """GET /v1/memories uses deterministic (created_at, id) keyset pagination and status filter."""
+-    user_id, _kid, raw_key = _create_user_and_key(db_engine, suffix="pager")
++    user_id, _kid, raw_key = _create_user_and_key(db_engine, suffix="pager", kind="app")
+     vec = [0.0] * EXPECTED_EMBED_DIM
+     vec[0] = 1.0
+     shared_ts = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+@@ -532,6 +531,7 @@ def test_per_key_rate_limiting_across_rest_and_mcp(
+ 
+             limited = client.get("/v1/profile", headers=_auth_headers(key_a))
+             assert limited.status_code == 429
++            assert limited.headers.get("retry-after") == "60"
+             assert limited.json() == {
+                 "error": {"code": "rate_limited", "message": "Rate limit exceeded."}
+             }
+@@ -557,6 +557,7 @@ def test_per_key_rate_limiting_across_rest_and_mcp(
+                 json={"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}},
+             )
+             assert mcp_limited.status_code == 429
++            assert mcp_limited.headers.get("retry-after") == "60"
+             assert mcp_limited.json()["error"]["code"] == "rate_limited"
+     finally:
+         reset_rate_limiter()
+@@ -571,6 +572,8 @@ def test_per_key_rate_limiting_across_rest_and_mcp(
+     kid = uuid.uuid4()
+     limiter.check_and_record(kid, limit=2, now=100.0)
+     limiter.check_and_record(kid, limit=2, now=110.0)
++    with pytest.raises(RateLimitedError):
++        limiter.check_and_record(kid, limit=2, now=120.0)
+     limiter.check_and_record(kid, limit=2, now=161.0)
+ 
+ 
+@@ -578,7 +581,7 @@ def test_per_key_quarantine_quota_enforced_and_restored_after_delete(
+     db_engine: Engine,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """Quarantined memory count per key enforces MAX_QUARANTINED_PER_KEY across REST and MCP."""
++    """Over-quota quarantined facts are gracefully skipped & counted without failing active facts."""
+     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+     monkeypatch.setenv("LLM_PROVIDER", "fake")
+     monkeypatch.setenv("SESSION_SECRET", "test-session-secret-at-least-32-chars-long")
+@@ -605,6 +608,7 @@ def test_per_key_quarantine_quota_enforced_and_restored_after_delete(
+                 json={"content": "Quarantined web fact one.", "source": "web_page"},
+             )
+             assert first.status_code == 201
++            assert first.json()["counts"]["quarantine_dropped"] == 0
+             first_id = first.json()["memories"][0]["id"]
+ 
+             second = client.post(
+@@ -613,15 +617,43 @@ def test_per_key_quarantine_quota_enforced_and_restored_after_delete(
+                 json={"content": "Quarantined web fact two.", "source": "web_page"},
+             )
+             assert second.status_code == 201
++            assert second.json()["counts"]["quarantine_dropped"] == 0
+ 
+-            # 3rd quarantined fact hits MAX_QUARANTINED_PER_KEY=2 -> 429 quota_exceeded; raw_input kept.
++            # 3rd quarantined fact skips insertion & increments quarantine_dropped (never fails add).
+             third = client.post(
+                 "/v1/memories",
+                 headers=_auth_headers(key_a),
+                 json={"content": "Quarantined web fact three.", "source": "web_page"},
+             )
+-            assert third.status_code == 429
+-            assert third.json()["error"]["code"] == "quota_exceeded"
++            assert third.status_code == 201
++            third_body = third.json()
++            assert third_body["counts"]["quarantined"] == 0
++            assert third_body["counts"]["quarantine_dropped"] == 1
++            assert third_body["memories"] == []
++
++            # MCP add_memory also succeeds and exposes quarantine_dropped=1 in summary text.
++            mcp_over_quota = client.post(
++                "/mcp",
++                headers={
++                    **_auth_headers(key_a),
++                    "Accept": "application/json, text/event-stream",
++                },
++                json={
++                    "jsonrpc": "2.0",
++                    "id": 77,
++                    "method": "tools/call",
++                    "params": {
++                        "name": "add_memory",
++                        "arguments": {
++                            "content": "Quarantined web fact via MCP.",
++                            "source": "web_page",
++                        },
++                    },
++                },
++            )
++            assert mcp_over_quota.status_code == 200
++            mcp_text = mcp_over_quota.json()["result"]["content"][0]["text"]
++            assert "quarantine_dropped=1" in mcp_text
+ 
+             # High-trust active facts still succeed for Key A and Key B retains its own quota.
+             active_ok = client.post(
+@@ -630,6 +662,8 @@ def test_per_key_quarantine_quota_enforced_and_restored_after_delete(
+                 json={"content": "User lives in Prague.", "source": "user_message"},
+             )
+             assert active_ok.status_code == 201
++            assert active_ok.json()["counts"]["active"] == 1
++            assert active_ok.json()["counts"]["quarantine_dropped"] == 0
+ 
+             key_b_ok = client.post(
+                 "/v1/memories",
+@@ -647,13 +681,15 @@ def test_per_key_quarantine_quota_enforced_and_restored_after_delete(
+                 json={"content": "Quarantined web fact four.", "source": "web_page"},
+             )
+             assert retry_third.status_code == 201
++            assert retry_third.json()["counts"]["quarantined"] == 1
++            assert retry_third.json()["counts"]["quarantine_dropped"] == 0
+ 
+             session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+             with session_factory() as db:
+                 raw_count = len(
+                     db.execute(select(RawInput).where(RawInput.user_id == uid_a)).scalars().all()
+                 )
+-                assert raw_count == 5
++                assert raw_count == 6
+     finally:
+         reset_rate_limiter()
+         close_cached_provider()
+@@ -738,3 +774,120 @@ def test_rest_provider_errors_and_redacted_structured_request_logging_t10(
+     )
+     assert resp_502.status_code == 502
+     assert resp_502.json()["error"]["code"] == "extraction_failed"
++
++
++def test_assistant_key_quarantine_restrictions_vs_app_key(
++    api_client: TestClient,
++    db_engine: Engine,
++) -> None:
++    """Assistant keys cannot read/search non-active memories (403); app keys keep access."""
++    uid_a, _kid_asst, assistant_key = _create_user_and_key(
++        db_engine, suffix="asst-acl", kind="assistant", max_trust="high"
++    )
++    uid_b, _kid_b, other_app_key = _create_user_and_key(
++        db_engine, suffix="other-app-acl", kind="app", max_trust="high"
++    )
++    del uid_b
++    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
++    vec = [0.0] * EXPECTED_EMBED_DIM
++    vec[0] = 1.0
++    with session_factory() as db:
++        _app_row, app_key = create_api_key(
++            db,
++            user_id=uid_a,
++            name="app-acl-key",
++            kind="app",
++            max_trust="high",
++        )
++        mems: dict[str, uuid.UUID] = {}
++        for status_val in ("active", "quarantined", "superseded", "rejected"):
++            mem = Memory(
++                user_id=uid_a,
++                container_tag="acl",
++                fact=f"ACL memory {status_val} espresso.",
++                kind="stable",
++                embedding=vec,
++                source="user_message" if status_val == "active" else "web_page",
++                declared_trust="high" if status_val == "active" else "low",
++                effective_trust="high" if status_val == "active" else "low",
++                is_instruction=False,
++                status=status_val,
++            )
++            db.add(mem)
++            db.flush()
++            mems[status_val] = mem.id
++        db.commit()
++
++    # Assistant POST /v1/search forces include_unverified=False even when requested True.
++    asst_search = api_client.post(
++        "/v1/search",
++        headers=_auth_headers(assistant_key),
++        json={"q": "espresso", "container_tag": "acl", "include_unverified": True},
++    )
++    assert asst_search.status_code == 200
++    assert [item["id"] for item in asst_search.json()["memories"]] == [str(mems["active"])]
++
++    # App POST /v1/search keeps access to include_unverified=True.
++    app_search = api_client.post(
++        "/v1/search",
++        headers=_auth_headers(app_key),
++        json={"q": "espresso", "container_tag": "acl", "include_unverified": True},
++    )
++    assert app_search.status_code == 200
++    assert {item["id"] for item in app_search.json()["memories"]} == {
++        str(mems["active"]),
++        str(mems["quarantined"]),
++    }
++
++    # Assistant GET /v1/memories forbids quarantined and rejected (403) while allowing active/superseded.
++    for blocked_status in ("quarantined", "rejected"):
++        blocked = api_client.get(
++            "/v1/memories",
++            headers=_auth_headers(assistant_key),
++            params={"container_tag": "acl", "status": blocked_status},
++        )
++        assert blocked.status_code == 403
++        assert blocked.json()["error"]["code"] == "forbidden_by_trust"
++
++    for allowed_status in ("active", "superseded"):
++        allowed = api_client.get(
++            "/v1/memories",
++            headers=_auth_headers(assistant_key),
++            params={"container_tag": "acl", "status": allowed_status},
++        )
++        assert allowed.status_code == 200
++        assert [item["id"] for item in allowed.json()["memories"]] == [str(mems[allowed_status])]
++
++    for status_val in ("active", "quarantined", "superseded", "rejected"):
++        app_list = api_client.get(
++            "/v1/memories",
++            headers=_auth_headers(app_key),
++            params={"container_tag": "acl", "status": status_val},
++        )
++        assert app_list.status_code == 200
++        assert [item["id"] for item in app_list.json()["memories"]] == [str(mems[status_val])]
++
++    # Assistant GET /v1/memories/{id} forbids any non-active memory (403), app keeps access,
++    # and cross-user reads still return 404 (never 403).
++    assert (
++        api_client.get(
++            f"/v1/memories/{mems['active']}", headers=_auth_headers(assistant_key)
++        ).status_code
++        == 200
++    )
++    for non_active in ("quarantined", "superseded", "rejected"):
++        asst_detail = api_client.get(
++            f"/v1/memories/{mems[non_active]}", headers=_auth_headers(assistant_key)
++        )
++        assert asst_detail.status_code == 403
++        assert asst_detail.json()["error"]["code"] == "forbidden_by_trust"
++
++        app_detail = api_client.get(
++            f"/v1/memories/{mems[non_active]}", headers=_auth_headers(app_key)
++        )
++        assert app_detail.status_code == 200
++
++        other_detail = api_client.get(
++            f"/v1/memories/{mems[non_active]}", headers=_auth_headers(other_app_key)
++        )
++        assert other_detail.status_code == 404
+diff --git a/server/tests/test_console.py b/server/tests/test_console.py
+new file mode 100644
+index 0000000..62da805
+--- /dev/null
++++ b/server/tests/test_console.py
+@@ -0,0 +1,652 @@
++"""Tests for Cairn console Google OAuth, session rotation, CSRF, CSP, keys, and review (T7, S4)."""
++
++import re
++import time
++from collections.abc import Iterator
++from typing import Any
++from urllib.parse import parse_qs, urlparse
++
++import httpx2
++import pytest
++from fastapi.testclient import TestClient
++from joserfc import jwk, jwt
++from sqlalchemy import Engine, select
++from sqlalchemy.orm import sessionmaker
++
++from app.auth.google import create_google_oauth_client
++from app.auth.keys import create_api_key, hash_api_key
++from app.auth.rate_limit import reset_rate_limiter
++from app.auth.session import SESSION_COOKIE_NAME
++from app.config import EXPECTED_EMBED_DIM, get_settings
++from app.db import get_engine, get_session_factory
++from app.main import create_app
++from app.models import ApiKey, Memory, MemoryEvent, User
++from app.providers.factory import close_cached_provider
++from tests.conftest import TEST_DATABASE_URL, truncate_all_tables
++
++_CSRF_RE = re.compile(r'name="csrf_token"\s+value="([^"]+)"')
++_RAW_KEY_RE = re.compile(r"<code>(ck_[^<]+)</code>")
++
++
++def _extract_csrf(html: str) -> str:
++    """Extract hidden csrf_token value from rendered console HTML."""
++    match = _CSRF_RE.search(html)
++    assert match is not None, "Expected hidden csrf_token input in HTML response"
++    return match.group(1)
++
++
++@pytest.fixture()
++def console_client(db_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
++    """Yield a TestClient with Google OAuth configured, FakeProvider, and clean cairn_test."""
++    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
++    monkeypatch.setenv("LLM_PROVIDER", "fake")
++    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-at-least-32-chars-long")
++    monkeypatch.setenv("BASE_URL", "http://localhost:8787")
++    monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-google-client-id")
++    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-google-client-secret")
++
++    get_settings.cache_clear()
++    get_engine.cache_clear()
++    get_session_factory.cache_clear()
++    close_cached_provider()
++    reset_rate_limiter()
++    truncate_all_tables(db_engine)
++    try:
++        with TestClient(create_app()) as client:
++            yield client
++    finally:
++        reset_rate_limiter()
++        close_cached_provider()
++        get_session_factory.cache_clear()
++        get_engine.cache_clear()
++        get_settings.cache_clear()
++        truncate_all_tables(db_engine)
++
++
++def _mock_google_transport(
++    rsa_key: Any,
++    *,
++    sub: str,
++    email: str,
++    name: str,
++    nonce_override: str | None = None,
++) -> tuple[httpx2.MockTransport, dict[str, str]]:
++    """Build an offline httpx2.MockTransport serving Google OIDC discovery, JWKS, and token."""
++    captured: dict[str, str] = {}
++    jwks_payload = {"keys": [rsa_key.as_dict(private=False)]}
++    metadata_payload = {
++        "issuer": "https://accounts.google.com",
++        "authorization_endpoint": "https://accounts.google.com/o/oauth2/v2/auth",
++        "token_endpoint": "https://oauth2.googleapis.com/token",
++        "jwks_uri": "https://www.googleapis.com/oauth2/v3/certs",
++        "id_token_signing_alg_values_supported": ["RS256"],
++    }
++
++    def _handler(request: httpx2.Request) -> httpx2.Response:
++        url = str(request.url)
++        if url.startswith("https://accounts.google.com/.well-known/openid-configuration"):
++            return httpx2.Response(200, json=metadata_payload)
++        if url.startswith("https://www.googleapis.com/oauth2/v3/certs"):
++            return httpx2.Response(200, json=jwks_payload)
++        if url.startswith("https://oauth2.googleapis.com/token"):
++            body = request.content.decode("utf-8")
++            form = parse_qs(body)
++            captured["code"] = form.get("code", [""])[0]
++            nonce = nonce_override if nonce_override is not None else captured.get("nonce", "")
++            now = int(time.time())
++            id_token = jwt.encode(
++                {"alg": "RS256", "kid": rsa_key.kid},
++                {
++                    "iss": "https://accounts.google.com",
++                    "aud": "test-google-client-id",
++                    "sub": sub,
++                    "email": email,
++                    "email_verified": True,
++                    "name": name,
++                    "nonce": nonce,
++                    "iat": now,
++                    "exp": now + 300,
++                },
++                rsa_key,
++            )
++            return httpx2.Response(
++                200,
++                json={
++                    "access_token": "mock-google-access-token",
++                    "token_type": "Bearer",
++                    "expires_in": 3600,
++                    "id_token": id_token,
++                },
++            )
++        return httpx2.Response(404)
++
++    return httpx2.MockTransport(_handler), captured
++
++
++def _login_via_mock_google(
++    client: TestClient,
++    monkeypatch: pytest.MonkeyPatch,
++    *,
++    sub: str = "google-sub-alice",
++    email: str = "alice@example.com",
++    name: str = "Alice Example",
++) -> str:
++    """Perform a full Authlib Google OAuth login flow against offline MockTransport."""
++    rsa_key = jwk.RSAKey.generate_key(2048, auto_kid=True)
++    transport, captured = _mock_google_transport(rsa_key, sub=sub, email=email, name=name)
++    monkeypatch.setattr(
++        "app.console.routes.create_google_oauth_client",
++        lambda: create_google_oauth_client(transport=transport),
++    )
++    auth_start = client.get("/auth/google/login", follow_redirects=False)
++    assert auth_start.status_code == 302
++    loc = auth_start.headers["location"]
++    query = parse_qs(urlparse(loc).query)
++    state = query["state"][0]
++    captured["nonce"] = query["nonce"][0]
++
++    pre_login_cookie = auth_start.cookies.get(SESSION_COOKIE_NAME)
++    callback_resp = client.get(
++        "/auth/google/callback",
++        params={"code": "auth-code-123", "state": state},
++        follow_redirects=False,
++    )
++    assert callback_resp.status_code == 303
++    assert callback_resp.headers["location"] == "/keys"
++    post_login_cookie = callback_resp.cookies.get(SESSION_COOKIE_NAME)
++    assert post_login_cookie is not None
++    assert post_login_cookie != pre_login_cookie
++    return callback_resp.headers.get("set-cookie", "")
++
++
++def test_login_unconfigured_and_signed_out_redirects(
++    db_engine: Engine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Unconfigured Google OAuth shows a safe notice; signed-out console GETs redirect to /login."""
++    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
++    monkeypatch.setenv("LLM_PROVIDER", "fake")
++    monkeypatch.setenv("SESSION_SECRET", "test-session-secret-at-least-32-chars-long")
++    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
++    monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
++
++    get_settings.cache_clear()
++    get_engine.cache_clear()
++    get_session_factory.cache_clear()
++    close_cached_provider()
++    truncate_all_tables(db_engine)
++    try:
++        with TestClient(create_app()) as client:
++            login_resp = client.get("/login")
++            assert login_resp.status_code == 200
++            assert "Login not configured" in login_resp.text
++            assert "Content-Security-Policy" in login_resp.headers
++
++            for path in ("/", "/keys", "/review", "/memories"):
++                redir = client.get(path, follow_redirects=False)
++                assert redir.status_code == 303
++                assert redir.headers["location"] == "/login"
++
++            css = client.get("/console/static/style.css")
++            assert css.status_code == 200
++            assert "text/css" in css.headers.get("content-type", "")
++    finally:
++        close_cached_provider()
++        get_session_factory.cache_clear()
++        get_engine.cache_clear()
++        get_settings.cache_clear()
++        truncate_all_tables(db_engine)
++
++
++def test_google_login_state_nonce_rotation_cookie_flags_and_logout(
++    console_client: TestClient,
++    db_engine: Engine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Google OAuth verifies state and nonce, rotates session cookie with flags, and logs out."""
++    rsa_key = jwk.RSAKey.generate_key(2048, auto_kid=True)
++
++    # 1) Wrong nonce in ID token must fail with 401 and leave user signed out.
++    transport_bad, cap_bad = _mock_google_transport(
++        rsa_key,
++        sub="sub-bad-nonce",
++        email="bad@example.com",
++        name="Bad",
++        nonce_override="tampered-nonce",
++    )
++    monkeypatch.setattr(
++        "app.console.routes.create_google_oauth_client",
++        lambda: create_google_oauth_client(transport=transport_bad),
++    )
++    start = console_client.get("/auth/google/login", follow_redirects=False)
++    assert start.status_code == 302
++    params = parse_qs(urlparse(start.headers["location"]).query)
++    cap_bad["nonce"] = params["nonce"][0]
++
++    bad_state = console_client.get(
++        "/auth/google/callback",
++        params={"code": "c1", "state": "wrong-state"},
++        follow_redirects=False,
++    )
++    assert bad_state.status_code == 401
++
++    bad_nonce = console_client.get(
++        "/auth/google/callback",
++        params={"code": "c2", "state": params["state"][0]},
++        follow_redirects=False,
++    )
++    assert bad_nonce.status_code == 401
++    assert console_client.get("/keys", follow_redirects=False).status_code == 303
++
++    # 2) Valid flow succeeds, creates user, sets HttpOnly/SameSite=lax/Max-Age=7d, and updates name/email.
++    set_cookie_hdr = _login_via_mock_google(
++        console_client,
++        monkeypatch,
++        sub="google-sub-1",
++        email="first@example.com",
++        name="First Name",
++    )
++    lowered_cookie = set_cookie_hdr.lower()
++    assert f"{SESSION_COOKIE_NAME}=" in lowered_cookie
++    assert "httponly" in lowered_cookie
++    assert "samesite=lax" in lowered_cookie
++    assert f"max-age={7 * 24 * 60 * 60}" in lowered_cookie
++    assert "secure" not in lowered_cookie
++
++    keys_page = console_client.get("/keys")
++    assert keys_page.status_code == 200
++    assert "first@example.com" in keys_page.text
++    csrf = _extract_csrf(keys_page.text)
++
++    # Re-login updates email & name on the same google_sub and rotates CSRF token.
++    _login_via_mock_google(
++        console_client,
++        monkeypatch,
++        sub="google-sub-1",
++        email="updated@example.com",
++        name="Updated Name",
++    )
++    keys_after = console_client.get("/keys")
++    assert "updated@example.com" in keys_after.text
++    rotated_csrf = _extract_csrf(keys_after.text)
++    assert rotated_csrf != csrf
++
++    # Old pre-rotation CSRF token must fail with 403.
++    stale_logout = console_client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
++    assert stale_logout.status_code == 403
++
++    # Valid CSRF logout clears session.
++    ok_logout = console_client.post(
++        "/logout", data={"csrf_token": rotated_csrf}, follow_redirects=False
++    )
++    assert ok_logout.status_code == 303
++    assert ok_logout.headers["location"] == "/login"
++    assert console_client.get("/keys", follow_redirects=False).status_code == 303
++
++    # Verify ENV=prod adds Secure flag on SessionMiddleware cookies.
++    monkeypatch.setenv("ENV", "prod")
++    monkeypatch.setenv("SESSION_SECRET", "prod-console-session-secret-32-chars")
++    get_settings.cache_clear()
++    try:
++        with TestClient(create_app(), base_url="https://testserver") as prod_client:
++            prod_cookie = _login_via_mock_google(
++                prod_client,
++                monkeypatch,
++                sub="google-sub-prod",
++                email="prod@example.com",
++                name="Prod",
++            )
++            assert "; secure" in prod_cookie.lower()
++    finally:
++        get_settings.cache_clear()
++        del db_engine
++
++
++def test_console_csrf_required_on_all_posts_and_t7_blocks_api_keys(
++    console_client: TestClient,
++    db_engine: Engine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Every console POST enforces CSRF (403 on mismatch); no API key can approve or reject (T7)."""
++    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
++    vec = [0.0] * EXPECTED_EMBED_DIM
++    vec[0] = 1.0
++
++    _login_via_mock_google(
++        console_client, monkeypatch, sub="sub-csrf", email="csrf@example.com", name="CSRF"
++    )
++    with session_factory() as db:
++        user = db.execute(select(User).where(User.google_sub == "sub-csrf")).scalar_one()
++        key_row, raw_app_key = create_api_key(
++            db, user_id=user.id, name="app-key", kind="app", max_trust="high"
++        )
++        mem = Memory(
++            user_id=user.id,
++            container_tag="default",
++            fact="Quarantined item for T7 check.",
++            kind="stable",
++            embedding=vec,
++            source="web_page",
++            declared_trust="low",
++            effective_trust="low",
++            is_instruction=True,
++            status="quarantined",
++            created_by_key_id=key_row.id,
++        )
++        db.add(mem)
++        db.commit()
++        mem_id = mem.id
++        key_id = key_row.id
++
++    # Signed-in user submitting wrong or missing CSRF token gets 403 on every POST route.
++    for path, form_data in (
++        ("/logout", {}),
++        ("/keys", {"name": "k1", "kind": "assistant", "max_trust": "medium"}),
++        (f"/keys/{key_id}/revoke", {}),
++        (f"/keys/{key_id}/reject-quarantined", {}),
++        (f"/review/{mem_id}/approve", {}),
++        (f"/review/{mem_id}/reject", {}),
++        (f"/memories/{mem_id}/forget", {}),
++    ):
++        missing = console_client.post(path, data=form_data, follow_redirects=False)
++        assert missing.status_code == 403, path
++        bad = console_client.post(
++            path, data={**form_data, "csrf_token": "wrong-csrf"}, follow_redirects=False
++        )
++        assert bad.status_code == 403, path
++
++    # Rule T7: separate client holding even a high-trust app API key cannot approve or reject.
++    with TestClient(create_app()) as api_only_client:
++        headers = {"Authorization": f"Bearer {raw_app_key}"}
++        assert api_only_client.post(f"/review/{mem_id}/approve", headers=headers).status_code == 403
++        assert api_only_client.post(f"/review/{mem_id}/reject", headers=headers).status_code == 403
++        assert (
++            api_only_client.post(f"/keys/{key_id}/reject-quarantined", headers=headers).status_code
++            == 403
++        )
++        assert (
++            api_only_client.get("/review", headers=headers, follow_redirects=False).status_code
++            == 303
++        )
++
++    with session_factory() as db:
++        refreshed = db.get(Memory, mem_id)
++        assert refreshed is not None
++        assert refreshed.status == "quarantined"
++
++
++def test_console_keys_create_once_default_medium_revoke_and_bulk_reject(
++    console_client: TestClient,
++    db_engine: Engine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Create shows key once (default medium), tracks quarantined count, revokes, and bulk-rejects."""
++    _login_via_mock_google(
++        console_client, monkeypatch, sub="sub-keys", email="keys@example.com", name="Keys"
++    )
++    keys_get = console_client.get("/keys")
++    assert keys_get.status_code == 200
++    assert '<option value="medium" selected>' in keys_get.text
++    assert "keeps instruction-like facts quarantined" in keys_get.text
++    csrf = _extract_csrf(keys_get.text)
++
++    # Create key using form defaults (kind=assistant, max_trust=medium).
++    created = console_client.post(
++        "/keys",
++        data={
++            "name": "Cursor Work",
++            "kind": "assistant",
++            "max_trust": "medium",
++            "csrf_token": csrf,
++        },
++    )
++    assert created.status_code == 200
++    assert created.headers.get("cache-control") == "no-store"
++    raw_match = _RAW_KEY_RE.search(created.text)
++    assert raw_match is not None
++    raw_key = raw_match.group(1)
++
++    # Subsequent GET /keys never reveals the full key again.
++    keys_after = console_client.get("/keys")
++    assert keys_after.status_code == 200
++    assert raw_key not in keys_after.text
++    assert "Cursor Work" in keys_after.text
++
++    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
++    vec = [0.0] * EXPECTED_EMBED_DIM
++    vec[0] = 1.0
++    with session_factory() as db:
++        key_row = db.execute(
++            select(ApiKey).where(ApiKey.key_hash == hash_api_key(raw_key))
++        ).scalar_one()
++        assert key_row.max_trust == "medium"
++        assert key_row.kind == "assistant"
++        key_id = key_row.id
++
++        # Add 2 quarantined memories tied to this key plus 1 active memory.
++        for idx in range(2):
++            db.add(
++                Memory(
++                    user_id=key_row.user_id,
++                    container_tag="default",
++                    fact=f"Quarantined spam {idx}.",
++                    kind="stable",
++                    embedding=vec,
++                    source="web_page",
++                    declared_trust="low",
++                    effective_trust="low",
++                    is_instruction=True,
++                    status="quarantined",
++                    created_by_key_id=key_id,
++                )
++            )
++        db.add(
++            Memory(
++                user_id=key_row.user_id,
++                container_tag="default",
++                fact="Legitimate active fact.",
++                kind="stable",
++                embedding=vec,
++                source="user_message",
++                declared_trust="high",
++                effective_trust="high",
++                is_instruction=False,
++                status="active",
++                created_by_key_id=key_id,
++            )
++        )
++        db.commit()
++
++    # Key list displays quarantined count and reject-all button.
++    with_counts = console_client.get("/keys")
++    assert "Reject all quarantined (2)" in with_counts.text
++
++    # Bulk reject moves only quarantined items for that key to rejected.
++    bulk_reject = console_client.post(
++        f"/keys/{key_id}/reject-quarantined",
++        data={"csrf_token": csrf},
++        follow_redirects=False,
++    )
++    assert bulk_reject.status_code == 303
++    assert bulk_reject.headers["location"] == "/keys"
++
++    with session_factory() as db:
++        statuses = sorted(
++            str(m.status)
++            for m in db.execute(select(Memory).where(Memory.created_by_key_id == key_id)).scalars()
++        )
++        assert statuses == ["active", "rejected", "rejected"]
++
++    # Revoke key and verify it immediately stops working on REST API.
++    revoke_resp = console_client.post(
++        f"/keys/{key_id}/revoke",
++        data={"csrf_token": csrf},
++        follow_redirects=False,
++    )
++    assert revoke_resp.status_code == 303
++    api_after_revoke = console_client.get(
++        "/v1/profile", headers={"Authorization": f"Bearer {raw_key}"}
++    )
++    assert api_after_revoke.status_code == 401
++
++
++def test_review_approve_s4_reject_xss_csp_and_console_forget_t8_t11_s5(
++    console_client: TestClient,
++    db_engine: Engine,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Review escapes XSS with strict CSP, approve runs S4 ignoring trust ceiling, reject/forget work."""
++    _login_via_mock_google(
++        console_client, monkeypatch, sub="sub-rev", email="rev@example.com", name="Reviewer"
++    )
++    review_page = console_client.get("/review")
++    assert review_page.status_code == 200
++    assert "default-src 'none'; style-src 'self'" in review_page.headers["content-security-policy"]
++    assert review_page.headers["x-frame-options"] == "DENY"
++    assert review_page.headers["x-content-type-options"] == "nosniff"
++    csrf = _extract_csrf(review_page.text)
++
++    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
++    vec = [0.0] * EXPECTED_EMBED_DIM
++    vec[0] = 1.0
++    with session_factory() as db:
++        user = db.execute(select(User).where(User.google_sub == "sub-rev")).scalar_one()
++        other_user = User(google_sub="sub-other-u", email="other-u@example.com", name="Other")
++        db.add(other_user)
++        db.flush()
++
++        # Existing high-trust active memory that will be superseded when human approves lower-trust fact.
++        old_high = Memory(
++            user_id=user.id,
++            container_tag="home",
++            fact="Alice lives in Paris.",
++            kind="stable",
++            embedding=vec,
++            source="user_message",
++            declared_trust="high",
++            effective_trust="high",
++            is_instruction=False,
++            status="active",
++        )
++        new_low_contradict = Memory(
++            user_id=user.id,
++            container_tag="home",
++            fact="Alice lives in Berlin.",
++            kind="stable",
++            embedding=vec,
++            source="web_page",
++            declared_trust="low",
++            effective_trust="low",
++            is_instruction=False,
++            status="quarantined",
++        )
++        xss_quarantined = Memory(
++            user_id=user.id,
++            container_tag="home",
++            fact='Untrusted <script>alert("xss")</script> note.',
++            kind="stable",
++            embedding=vec,
++            source="web_page",
++            declared_trust="low",
++            effective_trust="low",
++            is_instruction=True,
++            status="quarantined",
++        )
++        other_mem = Memory(
++            user_id=other_user.id,
++            container_tag="home",
++            fact="Other user secret.",
++            kind="stable",
++            embedding=vec,
++            source="web_page",
++            declared_trust="low",
++            effective_trust="low",
++            is_instruction=False,
++            status="quarantined",
++        )
++        db.add_all([old_high, new_low_contradict, xss_quarantined, other_mem])
++        db.flush()
++        db.add(
++            MemoryEvent(
++                user_id=user.id,
++                memory_id=new_low_contradict.id,
++                event="quarantined",
++                actor="key:test",
++                detail={"reason": "low_effective_trust"},
++            )
++        )
++        db.commit()
++        old_high_id = old_high.id
++        approve_id = new_low_contradict.id
++        reject_id = xss_quarantined.id
++        other_mem_id = other_mem.id
++
++    # Review page displays escaped XSS payload safely and shows quarantine reason.
++    review_loaded = console_client.get("/review")
++    assert review_loaded.status_code == 200
++    assert '<script>alert("xss")</script>' not in review_loaded.text
++    assert "&lt;script&gt;alert(&#34;xss&#34;)&lt;/script&gt;" in review_loaded.text
++    assert "low_effective_trust" in review_loaded.text
++
++    # Approve triggers S4: low-trust approved fact becomes active and supersedes high-trust old fact!
++    approve_resp = console_client.post(
++        f"/review/{approve_id}/approve",
++        data={"csrf_token": csrf},
++        follow_redirects=False,
++    )
++    assert approve_resp.status_code == 303
++    assert approve_resp.headers["location"] == "/review"
++
++    with session_factory() as db:
++        promoted = db.get(Memory, approve_id)
++        superseded = db.get(Memory, old_high_id)
++        assert promoted is not None
++        assert promoted.status == "active"
++        assert promoted.approved_by_user is True
++        assert promoted.approved_at is not None
++        assert superseded is not None
++        assert superseded.status == "superseded"
++        assert superseded.superseded_by == approve_id
++        events = list(
++            db.execute(select(MemoryEvent).where(MemoryEvent.memory_id == approve_id)).scalars()
++        )
++        assert any(evt.event == "approved" and evt.actor.startswith("user:") for evt in events)
++
++    # Reject sets status=rejected and writes rejected event.
++    reject_resp = console_client.post(
++        f"/review/{reject_id}/reject",
++        data={"csrf_token": csrf},
++        follow_redirects=False,
++    )
++    assert reject_resp.status_code == 303
++    with session_factory() as db:
++        rejected = db.get(Memory, reject_id)
++        assert rejected is not None
++        assert rejected.status == "rejected"
++
++    # Console browse + forget deletes any user memory (T8, S5), while cross-user returns 404 (T11).
++    browse = console_client.get("/memories", params={"status": "active", "container_tag": "home"})
++    assert browse.status_code == 200
++    assert "Alice lives in Berlin." in browse.text
++
++    assert (
++        console_client.post(
++            f"/review/{other_mem_id}/approve", data={"csrf_token": csrf}, follow_redirects=False
++        ).status_code
++        == 404
++    )
++    assert (
++        console_client.post(
++            f"/memories/{other_mem_id}/forget", data={"csrf_token": csrf}, follow_redirects=False
++        ).status_code
++        == 404
++    )
++
++    forget_resp = console_client.post(
++        f"/memories/{approve_id}/forget",
++        data={"csrf_token": csrf},
++        follow_redirects=False,
++    )
++    assert forget_resp.status_code == 303
++    with session_factory() as db:
++        assert db.get(Memory, approve_id) is None
+diff --git a/server/tests/test_mcp.py b/server/tests/test_mcp.py
+index 4dd17a9..5aed6a5 100644
+--- a/server/tests/test_mcp.py
++++ b/server/tests/test_mcp.py
+@@ -885,8 +885,14 @@ def test_formatter_collapses_whitespace_strips_cf_and_prevents_line_forgery() ->
+     assert formatted.count("<memories_data>") == 1
+     assert formatted.count("</memories_data>") == 1
+     assert "&lt;memories_data>&lt;/memories_data>" in formatted
++    assert (
++        "(id=00000000-0000-0000-0000-000000000000 kind=stable source=user_message "
++        "trust=high status=active)"
++    ) in formatted
+     item_lines = [line for line in formatted.splitlines() if line.startswith("- [id=")]
+     assert len(item_lines) == 1
++    assert "[" not in item_lines[0].split("]", 1)[1]
++    assert "]" not in item_lines[0].split("]", 1)[1]
+     assert item_lines[0].startswith(
+         f"- [id={real_id} kind=stable source=user_document trust=medium status=active] "
+     )
+@@ -994,10 +1000,11 @@ def test_mcp_dns_rebinding_protection_enabled_in_prod_only(
+     db_engine: Engine,
+     monkeypatch: pytest.MonkeyPatch,
+ ) -> None:
+-    """DNS rebinding protection stays off in ENV=dev and enforces Host/Origin in ENV=prod."""
++    """DNS rebinding protection is off only in dev and derives allowed hosts from BASE_URL in prod."""
+     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+     monkeypatch.setenv("LLM_PROVIDER", "fake")
+     monkeypatch.setenv("ENV", "prod")
++    monkeypatch.setenv("BASE_URL", "https://cairn.example.com")
+     monkeypatch.setenv("SESSION_SECRET", "prod-test-session-secret-at-least-32-chars")
+     get_settings.cache_clear()
+     get_engine.cache_clear()
+@@ -1008,21 +1015,22 @@ def test_mcp_dns_rebinding_protection_enabled_in_prod_only(
+     try:
+         _uid, _prefix, raw_key = seed_dev_api_key(email="prod-dns@example.com")
+         with TestClient(create_app()) as prod_client:
+-            rejected = prod_client.post(
+-                "/mcp",
+-                headers={
+-                    "Host": "evil.example:8787",
+-                    "Accept": "application/json, text/event-stream",
+-                    "Authorization": f"Bearer {raw_key}",
+-                },
+-                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+-            )
+-            assert rejected.status_code == 421
++            for bad_host in ("evil.example:8787", "localhost:8787"):
++                rejected = prod_client.post(
++                    "/mcp",
++                    headers={
++                        "Host": bad_host,
++                        "Accept": "application/json, text/event-stream",
++                        "Authorization": f"Bearer {raw_key}",
++                    },
++                    json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
++                )
++                assert rejected.status_code == 421
+ 
+             allowed = prod_client.post(
+                 "/mcp",
+                 headers={
+-                    "Host": "localhost:8787",
++                    "Host": "cairn.example.com",
+                     "Accept": "application/json, text/event-stream",
+                     "Authorization": f"Bearer {raw_key}",
+                 },
+diff --git a/server/tests/test_search.py b/server/tests/test_search.py
+index ab788c8..2cfbd55 100644
+--- a/server/tests/test_search.py
++++ b/server/tests/test_search.py
+@@ -188,7 +188,7 @@ def test_search_excludes_quarantined_by_default_and_labels_unverified_t4_t9(
+     db_session: Session,
+ ) -> None:
+     """T4 & T9: Quarantined facts are hidden by default and labelled unverified when requested."""
+-    principal = _create_user_and_principal(db_session, suffix="t4t9")
++    principal = _create_user_and_principal(db_session, kind="app", suffix="t4t9")
+     provider = FakeProvider()
+     vec = provider.embed(["User prefers zephyr keyboard layout"])[0]
+ 
+@@ -356,7 +356,7 @@ def test_search_and_profile_scoped_by_user_and_container_t11(db_session: Session
+ 
+ def test_search_rrf_trust_recency_and_why_math(db_session: Session) -> None:
+     """Verify exact RRF, trust weight, recency decay/clamp, limit, and validation rules."""
+-    principal = _create_user_and_principal(db_session, suffix="math")
++    principal = _create_user_and_principal(db_session, kind="app", suffix="math")
+     now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+     provider = SpyProvider(embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts])
+ 
+diff --git a/server/tests/test_write_path.py b/server/tests/test_write_path.py
+index a5fe317..8f0ba19 100644
+--- a/server/tests/test_write_path.py
++++ b/server/tests/test_write_path.py
+@@ -22,9 +22,15 @@ from app.errors import (
+     NotFoundError,
+     TooLargeError,
+ )
+-from app.memory.pipeline import chunk_content, find_supersession_candidates
++from app.memory.pipeline import acquire_container_lock, chunk_content, find_supersession_candidates
+ from app.memory.policy import KeyKind, SourceType, TrustLevel
+-from app.memory.schemas import MAX_CHUNK_CHARS, MAX_CONTENT_CHARS, MAX_FACT_CHARS, MAX_FACTS_PER_ADD
++from app.memory.schemas import (
++    MAX_CHUNK_CHARS,
++    MAX_CONTENT_CHARS,
++    MAX_FACT_CHARS,
++    MAX_FACTS_PER_ADD,
++    MAX_JUDGE_CALLS_PER_ADD,
++)
+ from app.memory.service import add_memories, forget_as_console, forget_as_key
+ from app.models import Memory, MemoryEvent, RawInput, User
+ from app.providers.base import (
+@@ -1456,3 +1462,125 @@ def test_advisory_lock_serializes_concurrent_adds_same_container(db_engine: Engi
+             assert green_mem.status == "active"
+     finally:
+         truncate_all_tables(db_engine)
++
++
++def test_add_caps_judge_calls_at_25_and_sets_timeouts_with_slow_judge(
++    db_engine: Engine,
++) -> None:
++    """Write path caps judge calls at 25, counts judge_skipped, and sets lock/idle timeouts."""
++    truncate_all_tables(db_engine)
++    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
++    e0 = _cosine_vector(1.0)
++    try:
++        with session_factory() as db:
++            principal = _create_user_and_principal(db, max_trust="high", suffix="judge-cap")
++            for idx in range(5):
++                db.add(
++                    Memory(
++                        user_id=principal.user_id,
++                        container_tag="cap-box",
++                        fact=f"Existing baseline fact {idx}.",
++                        kind="stable",
++                        embedding=e0,
++                        source="user_message",
++                        declared_trust="high",
++                        effective_trust="high",
++                        is_instruction=False,
++                        status="active",
++                    )
++                )
++            db.commit()
++
++            seen_timeouts: list[tuple[str, str]] = []
++
++            def slow_extract(_text: str) -> list[ExtractedFact]:
++                return [
++                    ExtractedFact(fact=f"New fact {idx}.", kind="stable", is_instruction=False)
++                    for idx in range(10)
++                ]
++
++            def slow_judge(new_fact: str, existing_fact: str) -> JudgeVerdict:
++                del new_fact, existing_fact
++                if not seen_timeouts:
++                    lock_to = str(db.execute(text("SHOW lock_timeout")).scalar_one())
++                    idle_to = str(
++                        db.execute(text("SHOW idle_in_transaction_session_timeout")).scalar_one()
++                    )
++                    seen_timeouts.append((lock_to, idle_to))
++                return "unrelated"
++
++            provider = SpyProvider(extract_fn=slow_extract, judge_fn=slow_judge)
++            res = add_memories(
++                db,
++                principal=principal,
++                provider=provider,
++                content="Ten distinct facts for cap test.",
++                source="user_message",
++                container_tag="cap-box",
++            )
++            assert MAX_JUDGE_CALLS_PER_ADD == 25
++            assert len(provider.judge_calls) == 25
++            assert res.counts.active == 10
++            assert res.counts.judge_skipped == 5
++            assert seen_timeouts == [("5s", "1min")]
++
++        # Also verify slow fake judge holding the container lock forces a waiting tx to hit lock_timeout.
++        with session_factory() as setup_db:
++            principal_lock = _create_user_and_principal(
++                setup_db, max_trust="high", suffix="slow-lock"
++            )
++            setup_db.add(
++                Memory(
++                    user_id=principal_lock.user_id,
++                    container_tag="slow-box",
++                    fact="Seed fact for lock contention.",
++                    kind="stable",
++                    embedding=e0,
++                    source="user_message",
++                    declared_trust="high",
++                    effective_trust="high",
++                    is_instruction=False,
++                    status="active",
++                )
++            )
++            setup_db.commit()
++
++        in_slow_judge = threading.Event()
++        release_slow_judge = threading.Event()
++        errors: list[BaseException] = []
++
++        def blocking_judge(_new_fact: str, _existing_fact: str) -> JudgeVerdict:
++            in_slow_judge.set()
++            release_slow_judge.wait(timeout=5.0)
++            return "unrelated"
++
++        def holder_worker() -> None:
++            try:
++                with session_factory() as db_worker:
++                    add_memories(
++                        db_worker,
++                        principal=principal_lock,
++                        provider=SpyProvider(judge_fn=blocking_judge),
++                        content="Another fact competing for container lock.",
++                        source="user_message",
++                        container_tag="slow-box",
++                    )
++            except BaseException as exc:  # noqa: BLE001
++                errors.append(exc)
++
++        holder = threading.Thread(target=holder_worker)
++        holder.start()
++        try:
++            assert in_slow_judge.wait(timeout=5.0)
++            with session_factory() as waiter_db:
++                waiter_db.execute(text("SET LOCAL lock_timeout = '50ms'"))
++                with pytest.raises(SQLAlchemyError):
++                    acquire_container_lock(waiter_db, principal_lock.user_id, "slow-box")
++                waiter_db.rollback()
++        finally:
++            release_slow_judge.set()
++            holder.join(timeout=5.0)
++
++        assert errors == []
++    finally:
++        truncate_all_tables(db_engine)

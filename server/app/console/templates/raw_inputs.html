@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-stack">
+  <div class="card">
+    <div class="section-head">
+      <h2>Raw Inputs &amp; Retention</h2>
+      <span class="muted">{{ items | length }} raw input(s) on this page</span>
+    </div>
+    <div class="table-wrap">
+      <table class="create-key-table">
+        <tbody>
+          <tr>
+            <th>Retention Window</th>
+            <td class="field-control"><code class="nowrap">{{ retention_days }} days</code> (<code class="nowrap">RAW_INPUT_RETENTION_DAYS</code>)</td>
+            <td class="field-help muted">Unreferenced raw inputs older than this window can be purged safely without touching memories or content-free events.</td>
+          </tr>
+          <tr>
+            <th>Cleanup Action</th>
+            <td class="field-control" colspan="2">
+              <form method="post" action="/raw-inputs/purge-expired" data-confirm-title="Purge raw inputs" data-confirm="Do you really want to delete all expired unreferenced raw inputs?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Purge expired unreferenced raw inputs (&gt; {{ retention_days }}d)</button>
+              </form>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card fill-card">
+    <h2>Stored Raw Inputs</h2>
+    {% if items %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Preview</th>
+            <th>Container</th>
+            <th>Source</th>
+            <th>Length</th>
+            <th>Memories</th>
+            <th>Created</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td class="fact-cell">{{ item.content_preview }}</td>
+            <td><code>{{ item.container_tag }}</code></td>
+            <td><span class="badge">{{ item.declared_source }}</span></td>
+            <td class="nowrap">{{ item.char_count }} chars</td>
+            <td class="nowrap">{{ item.memory_count }} mem(s)</td>
+            <td class="nowrap muted">{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+            <td class="actions-cell">
+              <form class="inline-form" method="post" action="/raw-inputs/{{ item.id }}/delete" data-confirm-title="Delete raw input" data-confirm="Do you really want to delete this raw input?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">Delete raw input</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if next_page_url %}
+    <p class="action-links">
+      <a href="{{ next_page_url }}">Next page &rarr;</a>
+    </p>
+    {% endif %}
+    {% else %}
+    <p class="muted">No raw inputs stored.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

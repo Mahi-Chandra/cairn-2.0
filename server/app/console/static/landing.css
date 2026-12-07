@@ -1,0 +1,460 @@
+:root {
+  --bg: #0b0b0c;
+  --fg: #f4f4f5;
+  --muted: #98a2b3;
+  --line: rgba(206, 220, 238, 0.14);
+  --glass: rgba(154, 176, 204, 0.05);
+  --glass-strong: rgba(16, 20, 28, 0.86);
+  --ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+html {
+  background: var(--bg);
+  scroll-behavior: smooth;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  color: var(--fg);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+a {
+  color: inherit;
+}
+
+/* Stacked scroll-fading monochrome background layers with a dark contrast scrim. */
+.bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: var(--bg);
+  contain: strict;
+}
+
+.bg-layer,
+.bg-scrim {
+  position: absolute;
+  inset: 0;
+  transform: translate3d(0, 0, 0);
+}
+
+@keyframes bgDrift {
+  0% {
+    transform: translate3d(-1.2%, -0.8%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(1.2%, 0.6%, 0) scale(1.09);
+  }
+  100% {
+    transform: translate3d(-0.6%, 1.1%, 0) scale(1.06);
+  }
+}
+
+.bg-layer {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  will-change: opacity, transform;
+  animation: bgDrift 26s ease-in-out infinite alternate;
+}
+
+.bg-1 {
+  opacity: 1;
+}
+
+.bg-scrim {
+  z-index: 3;
+  background:
+    radial-gradient(85% 75% at 50% 45%, rgba(7, 8, 10, 0.14) 0%, rgba(7, 8, 10, 0.56) 100%),
+    linear-gradient(
+      180deg,
+      rgba(7, 8, 10, 0.22) 0%,
+      rgba(7, 8, 10, 0.34) 55%,
+      rgba(11, 11, 12, 0.62) 100%
+    );
+}
+
+main,
+footer {
+  position: relative;
+  z-index: 1;
+}
+
+.nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(16px, env(safe-area-inset-top)) 20px 16px;
+}
+
+.brand {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.nav-right {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pill {
+  background: #fff;
+  color: var(--bg);
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.menu {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(164, 184, 212, 0.1);
+  backdrop-filter: blur(10px);
+  color: var(--fg);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.menu svg {
+  width: 18px;
+  height: 18px;
+}
+
+.menu-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 210px;
+  padding: 8px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  backdrop-filter: blur(16px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-panel[hidden] {
+  display: none;
+}
+
+.menu-link {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.menu-link:hover {
+  background: rgba(180, 200, 224, 0.12);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--line);
+}
+
+/* Scene: tall scroll container, with a sticky stage inside it. */
+.scene {
+  position: relative;
+}
+
+.scene + .scene {
+  margin-top: -92vh;
+  margin-top: -92svh;
+}
+
+.stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  overflow: hidden;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  transform: translate3d(calc(var(--out, 0) * -6vw), calc(var(--out, 0) * -4vh), 0);
+  opacity: calc(1 - var(--out, 0));
+  will-change: transform, opacity;
+}
+
+.col {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.col-start {
+  align-items: flex-start;
+}
+
+/* Scatter stage centers word compositions across wide viewports without drifting left. */
+.scatter {
+  position: relative;
+  width: min(880px, 100%);
+  height: min(620px, 78svh);
+  flex-shrink: 0;
+}
+
+/* Scatter words: each word at its own spot, letters pop in one by one. */
+.word {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  font-size: clamp(48px, 13.5vw, 152px);
+  font-weight: 600;
+  line-height: 0.95;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+}
+
+.pos-1 {
+  --x: 4%;
+  --y: 10%;
+}
+
+.pos-2 {
+  --x: 30%;
+  --y: 36%;
+}
+
+.pos-3 {
+  --x: 10%;
+  --y: 64%;
+}
+
+.pos-4 {
+  --x: 36%;
+  --y: 10%;
+}
+
+.pos-5 {
+  --x: 6%;
+  --y: 38%;
+}
+
+.pos-6 {
+  --x: 28%;
+  --y: 66%;
+}
+
+.ch {
+  display: inline-block;
+  opacity: 0;
+  transform: translate3d(0, 0.5em, 0) scale(0.94);
+  transition:
+    opacity 0.38s var(--ease) calc(var(--k, 0) * 35ms),
+    transform 0.48s var(--ease) calc(var(--k, 0) * 35ms);
+}
+
+.word.on .ch {
+  opacity: 1;
+  transform: none;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Flow items: rise and fade in. */
+.fx {
+  display: block;
+  opacity: 0;
+  transform: translate3d(0, 28px, 0);
+  transition:
+    opacity 0.38s var(--ease),
+    transform 0.48s var(--ease);
+}
+
+.fx.on {
+  opacity: 1;
+  transform: none;
+}
+
+.headline {
+  font-size: clamp(34px, 9vw, 64px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
+}
+
+.headline .fx {
+  display: inline-block;
+  margin-right: 0.22em;
+}
+
+.label {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(16, 20, 28, 0.72);
+  padding: 22px 22px 26px;
+}
+
+.num {
+  display: block;
+  font-size: clamp(28px, 7vw, 40px);
+  font-weight: 300;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ctitle {
+  display: block;
+  margin-top: 14px;
+  font-size: clamp(22px, 6vw, 30px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 18px 0;
+  font-size: clamp(20px, 5.4vw, 32px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.row small {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--muted);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.btns {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 14px 22px;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.btn-primary {
+  background: #fff;
+  color: var(--bg);
+}
+
+.btn-ghost {
+  background: rgba(164, 184, 212, 0.12);
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+
+footer {
+  padding: 40px 20px 48px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* Reduced motion: no pinning, no transforms, everything visible. */
+.rm .stage {
+  position: relative;
+  height: auto;
+  min-height: 100svh;
+}
+
+.rm .scene,
+.rm .scene[data-auto] + .scene {
+  height: auto !important;
+  margin-top: 0;
+}
+
+.rm .layer {
+  position: relative;
+  inset: auto;
+  min-height: 100svh;
+  flex-direction: column;
+  transform: none;
+  opacity: 1;
+  filter: none;
+}
+
+.rm .scatter {
+  width: 100%;
+  height: auto;
+}
+
+.rm .word {
+  position: relative;
+  left: auto;
+  top: auto;
+  display: block;
+  margin: 8px 0;
+}
+
+.rm .ch,
+.rm .fx {
+  transition: none !important;
+}
+
+.rm .bg-layer {
+  animation: none;
+  transform: translate3d(0, 0, 0);
+}

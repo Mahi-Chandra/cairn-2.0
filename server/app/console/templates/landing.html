@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b0c">
+  <title>{{ product_name }} - Local, inspectable AI memory</title>
+  <link rel="stylesheet" href="/console/static/landing.css?v=10">
+</head>
+<body>
+<div class="bg" aria-hidden="true">
+  <img class="bg-layer bg-1" src="/console/static/landing-bg-1.png?v=6" alt="" loading="eager" decoding="async">
+  <img class="bg-layer bg-2" src="/console/static/landing-bg-2.png?v=6" alt="" loading="eager" decoding="async">
+  <img class="bg-layer bg-3" src="/console/static/landing-bg-3.png?v=6" alt="" loading="eager" decoding="async">
+  <img class="bg-layer bg-4" src="/console/static/landing-bg-4.png?v=6" alt="" loading="eager" decoding="async">
+  <div class="bg-scrim"></div>
+</div>
+
+<nav class="nav">
+  <a class="brand" href="/">{{ product_name.lower() }}</a>
+  <div class="nav-right">
+    <button
+      id="menu-toggle"
+      class="menu"
+      type="button"
+      aria-label="Menu"
+      aria-expanded="false"
+      aria-controls="menu-panel"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h16M4 16h16"/></svg>
+    </button>
+    <div id="menu-panel" class="menu-panel" hidden>
+      <a class="menu-link" href="#how-it-works">how it works</a>
+      <a class="menu-link" href="#trust-model">trust model</a>
+      <a class="menu-link" href="#capabilities">capabilities</a>
+      <div class="menu-sep"></div>
+      {% if current_user %}
+      <a class="menu-link" href="/keys">api keys</a>
+      <a class="menu-link" href="/review">review queue</a>
+      <a class="menu-link" href="/memories">memories</a>
+      <a class="menu-link" href="/raw-inputs">raw inputs</a>
+      {% else %}
+      <a class="menu-link" href="/login">sign in with google</a>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+
+<main>
+  <!-- 1. Hero: plays on load. Scrolling drives only the exit. -->
+  <section class="scene" data-auto data-per="0">
+    <div class="stage"><div class="layer"><div class="scatter">
+      <div class="item word pos-1">your</div>
+      <div class="item word pos-2">memory</div>
+      <div class="item word pos-3">owned</div>
+    </div></div></div>
+  </section>
+
+  <!-- 2. Scatter phrase, one word per scroll step. -->
+  <section class="scene" data-per="0.34">
+    <div class="stage"><div class="layer"><div class="scatter">
+      <div class="item word pos-4">verify</div>
+      <div class="item word pos-5">before</div>
+      <div class="item word pos-6">recall</div>
+    </div></div></div>
+  </section>
+
+  <!-- 3. Stacked cards, one per scroll step. -->
+  <section id="how-it-works" class="scene" data-per="0.34">
+    <div class="stage"><div class="layer"><div class="col">
+      <p class="item fx label">how {{ product_name.lower() }} works</p>
+      <div class="item fx card"><span class="num">01</span><span class="ctitle">capture facts from chats, apps, and mcp</span></div>
+      <div class="item fx card"><span class="num">02</span><span class="ctitle">quarantine untrusted or directive claims</span></div>
+      <div class="item fx card"><span class="num">03</span><span class="ctitle">recall verified context on demand</span></div>
+    </div></div></div>
+  </section>
+
+  <!-- 4. Headline words pop in, then rows appear one by one. -->
+  <section id="trust-model" class="scene" data-per="0.22">
+    <div class="stage"><div class="layer"><div class="col">
+      <h2 class="headline"><span class="item fx">every</span><span class="item fx">memory</span><span class="item fx">earns</span><span class="item fx">its</span><span class="item fx">place.</span></h2>
+      <div class="item fx row">source trust <small>user, document, or key ceiling</small></div>
+      <div class="item fx row">review queue <small>low-trust writes await approval</small></div>
+      <div class="item fx row">hybrid search <small>pgvector and full-text ranking</small></div>
+      <div class="item fx row">audit trail <small>content-free event history</small></div>
+    </div></div></div>
+  </section>
+
+  <!-- 5. Labelled list of rows. -->
+  <section id="capabilities" class="scene" data-per="0.26">
+    <div class="stage"><div class="layer"><div class="col">
+      <p class="item fx label">built for local control</p>
+      <div class="item fx row">mcp native <small>cursor, claude, custom clients</small></div>
+      <div class="item fx row">scoped api keys <small>per-key ceilings and instant revoke</small></div>
+      <div class="item fx row">supersession <small>contradictions tracked cleanly</small></div>
+      <div class="item fx row">local models <small>ollama extraction and embeddings</small></div>
+      <div class="item fx row">hard forget <small>delete memories permanently anytime</small></div>
+    </div></div></div>
+  </section>
+
+  <!-- 6. Closing headline and CTA directing to the login page (or straight to /keys if already signed in). -->
+  <section class="scene" data-per="0.24" data-no-exit>
+    <div class="stage"><div class="layer"><div class="col col-start">
+      <h2 class="headline"><span class="item fx">own</span><span class="item fx">what</span><span class="item fx">your</span><span class="item fx">ai</span><span class="item fx">remembers.</span></h2>
+      <div class="btns">
+        <a class="item fx btn btn-primary" href="/login">get started</a>
+        <a class="item fx btn btn-ghost" href="#how-it-works">how it works</a>
+      </div>
+    </div></div></div>
+  </section>
+</main>
+
+<footer>
+  <span>{{ product_name.lower() }}</span>
+  <span>local, inspectable ai memory</span>
+</footer>
+
+<script src="/console/static/landing.js?v=13" defer></script>
+</body>
+</html>

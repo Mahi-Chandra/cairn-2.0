@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - app-build
+  pull_request:
+    branches:
+      - main
+      - app-build
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: cairn
+          POSTGRES_PASSWORD: cairn
+          POSTGRES_DB: cairn_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cairn -d cairn_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+
+      - name: Sync dependencies
+        run: cd server && uv sync --locked
+
+      - name: Run checks
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://cairn:cairn@localhost:5432/cairn_test
+          DATABASE_URL: postgresql+psycopg://cairn:cairn@localhost:5432/cairn_test
+        run: make check

@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-stack">
+  <div class="card">
+    <div class="section-head">
+      <h2>Quarantine Review Queue</h2>
+      <span class="muted">Only signed-in users can approve or reject quarantined items.</span>
+    </div>
+    <div class="table-wrap">
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>Pending on Page</th>
+            <th>Total Pending</th>
+            <th>Captured This Week</th>
+            <th>Instruction-Like</th>
+            <th>With Similar Active Facts</th>
+            <th>Providers</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="stat-value">{{ items | length }}</td>
+            <td class="stat-value">{{ summary.pending_review_count }}</td>
+            <td class="stat-value">{{ summary.captured_this_week }}</td>
+            <td class="stat-value">{{ items | selectattr("is_instruction") | list | length }}</td>
+            <td class="stat-value">{{ items | selectattr("similar_active_facts") | list | length }}</td>
+            <td>
+              <span class="badge">llm:{{ summary.llm_provider }}</span>
+              <span class="badge">embeddings:{{ summary.embeddings_provider }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% if groups %}
+  <div class="card">
+    <div class="section-head">
+      <h2>Batch Review by Source &amp; Conversation</h2>
+      <span class="muted">Preview up to 20 items per group and approve clean batches together.</span>
+    </div>
+    {% for group in groups %}
+    <div class="batch-group">
+      <div class="section-head">
+        <strong>{{ group.group_label }} ({{ group.total_count }})</strong>
+        <form class="inline-form" method="post" action="/review/approve-batch" data-confirm-title="Approve batch" data-confirm="Approve all {{ group.total_count }} quarantined item(s) from {{ group.group_label }}?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="client_source" value="{{ group.client_source }}">
+          <input type="hidden" name="conversation_id" value="{{ group.conversation_id or '' }}">
+          <button type="submit" class="primary">Approve all from this batch ({{ group.total_count }})</button>
+        </form>
+      </div>
+      <ul>
+        {% for preview in group.items[:20] %}
+        <li><code>{{ preview.attribute }}</code>: {{ preview.fact }} <span class="muted">({{ preview.reason }})</span></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="card fill-card">
+    <h2>Quarantined Facts</h2>
+    {% if items %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Fact (Untrusted Data)</th>
+            <th>Container</th>
+            <th>API Key</th>
+            <th>Source / Client</th>
+            <th>Trust</th>
+            <th>Reason</th>
+            <th>Created</th>
+            <th>Decision</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td class="fact-cell">{{ item.fact }}</td>
+            <td><code>{{ item.container_tag }}</code></td>
+            <td>{{ item.created_by_key_name or "(deleted key)" }}</td>
+            <td>
+              <span class="badge">{{ item.source }}</span>
+              <span class="badge">{{ item.client_source }}</span>
+            </td>
+            <td><span class="badge">{{ item.trust }}</span></td>
+            <td>
+              <span class="badge">{{ item.reason }}</span>
+              {% if item.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
+              {% if item.sensitive %}<span class="badge">sensitive</span>{% endif %}
+            </td>
+            <td class="nowrap muted">{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+            <td class="actions-cell">
+              {% if item.is_instruction %}
+              <div class="warn">Warning: approving activates an instruction-like item.</div>
+              {% endif %}
+              <form class="inline-form" method="post" action="/review/{{ item.id }}/approve">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="primary">{% if item.is_instruction %}Approve Instruction{% else %}Approve{% endif %}</button>
+              </form>
+              <form class="inline-form" method="post" action="/review/{{ item.id }}/reject" data-confirm-title="Reject quarantined memory" data-confirm="Do you really want to reject and delete this quarantined memory?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">Reject</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if next_page_url %}
+    <p class="action-links">
+      <a href="{{ next_page_url }}">Next page &rarr;</a>
+    </p>
+    {% endif %}
+    {% else %}
+    <p class="muted">No quarantined memories awaiting review.</p>
+    {% endif %}
+  </div>
+
+  {% if items %}
+  {% set has_similar = items | selectattr("similar_active_facts") | list | length > 0 %}
+  <div class="card">
+    <div class="section-head">
+      <h2>Similar Active Facts</h2>
+      <span class="muted">Read-only comparison; approving may supersede or corroborate matches.</span>
+    </div>
+    {% if has_similar %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Quarantined Fact</th>
+            <th>Existing Active Fact</th>
+            <th>Source</th>
+            <th>Trust</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          {% for cand in item.similar_active_facts %}
+          <tr>
+            <td>{{ item.fact }}</td>
+            <td class="fact-cell">{{ cand.fact }}</td>
+            <td><span class="badge">{{ cand.source }}</span></td>
+            <td><span class="badge">{{ cand.trust }}</span></td>
+          </tr>
+          {% endfor %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">No similar active facts above threshold.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

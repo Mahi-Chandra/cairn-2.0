@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-stack">
+  {% if new_raw_key %}
+  <div class="key-reveal">
+    <strong>New API key (shown once, copy it now):</strong><br>
+    <code>{{ new_raw_key }}</code>
+  </div>
+  {% endif %}
+
+  {% if error_message %}
+  <div class="alert">{{ error_message }}</div>
+  {% endif %}
+
+  <div class="card">
+    <h2>Create API Key</h2>
+    <form method="post" action="/keys">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="table-wrap">
+        <table class="create-key-table">
+          <tbody>
+            <tr>
+              <th><label for="key-name">Key Name</label></th>
+              <td class="field-control">
+                <input id="key-name" type="text" name="name" required maxlength="128" placeholder="claude-desktop-self">
+              </td>
+              <td class="field-help muted">Label shown in your API keys table and quarantine review queue.</td>
+            </tr>
+            <tr>
+              <th><label for="key-kind">Kind</label></th>
+              <td class="field-control">
+                <div class="select-wrap">
+                  <select id="key-kind" name="kind">
+                    <option value="assistant" selected>assistant (default: low)</option>
+                    <option value="self_chat">self_chat (claude-desktop-self, default: medium)</option>
+                    <option value="app">app (default: medium)</option>
+                  </select>
+                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </div>
+              </td>
+              <td class="field-help muted"><code class="nowrap">assistant</code> routes all writes to review; <code class="nowrap">self_chat</code> auto-activates clean typed self-facts (confidence >= 0.8, non-sensitive, no conflict); <code class="nowrap">app</code> activates plain non-instruction facts.</td>
+            </tr>
+            <tr>
+              <th><label for="key-trust">Trust Ceiling</label></th>
+              <td class="field-control">
+                <div class="select-wrap">
+                  <select id="key-trust" name="max_trust">
+                    <option value="" selected>default (low for assistant, medium for self_chat/app)</option>
+                    <option value="low">low</option>
+                    <option value="medium">medium (trusted mode)</option>
+                    <option value="high">high</option>
+                  </select>
+                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </div>
+              </td>
+              <td class="field-help muted">Caps effective trust for every write (<code class="nowrap">high</code> lets <code class="nowrap">user_message</code> facts activate even when directive).</td>
+            </tr>
+            <tr>
+              <th>Action</th>
+              <td class="field-control" colspan="2">
+                <button type="submit" class="primary">Create Key</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </form>
+  </div>
+
+  <div class="card fill-card">
+    <div class="section-head">
+      <h2>Your API Keys</h2>
+      <form class="inline-form" method="post" action="/sessions/revoke-all" data-confirm-title="Sign out all browsers" data-confirm="Do you really want to sign out all active browser sessions?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="danger">Sign out all browsers</button>
+      </form>
+    </div>
+    {% if keys %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Kind</th>
+            <th>Ceiling</th>
+            <th>Prefix</th>
+            <th>Quarantined</th>
+            <th>Created</th>
+            <th>Last Used</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for key in keys %}
+          <tr>
+            <td>{{ key.name }}</td>
+            <td>{{ key.kind }}</td>
+            <td>{{ key.max_trust }}</td>
+            <td><code class="nowrap">{{ key.key_prefix }}</code></td>
+            <td>{{ key.quarantined_count }}</td>
+            <td class="nowrap">{{ key.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+            <td class="nowrap">{% if key.last_used_at %}{{ key.last_used_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
+            <td>{% if key.revoked_at %}Revoked{% else %}Active{% endif %}</td>
+            <td>
+              {% if not key.revoked_at %}
+              <form class="inline-form" method="post" action="/keys/{{ key.id }}/revoke" data-confirm-title="Revoke API key" data-confirm="Do you really want to revoke this API key? Connected clients using it will stop working.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">Revoke</button>
+              </form>
+              {% endif %}
+              {% if key.quarantined_count > 0 %}
+              <form class="inline-form" method="post" action="/keys/{{ key.id }}/reject-quarantined" data-confirm-title="Reject quarantined memories" data-confirm="Do you really want to delete all quarantined memories created by this key?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">Reject all quarantined ({{ key.quarantined_count }})</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">No API keys created yet.</p>
+    {% endif %}
+  </div>
+
+  <p class="footnote">
+    Note: Opting an assistant key into <code>medium</code> (trusted mode) lets a web page or external text the assistant reads and writes under <code>user_document</code>/<code>user_message</code> plant active memories if phrased without instruction words. Keep <code>assistant</code> keys on <code>low</code>, and use a dedicated <code>self_chat</code> key named <code>claude-desktop-self</code> only for Claude Desktop personal preferences.
+  </p>
+</div>
+{% endblock %}

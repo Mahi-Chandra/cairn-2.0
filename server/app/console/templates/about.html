@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-stack">
+  <div class="card">
+    <div class="section-head">
+      <h2>Activity Summary</h2>
+      <span class="muted">Live overview of captured memories and active providers.</span>
+    </div>
+    <div class="table-wrap">
+      <table class="summary-table">
+        <thead>
+          <tr>
+            <th>Active Memories</th>
+            <th>Captured This Week</th>
+            <th>Pending Review</th>
+            <th>Last Capture</th>
+            <th>Providers</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="stat-value">{{ summary.active_count }}</td>
+            <td class="stat-value">{{ summary.captured_this_week }}</td>
+            <td class="stat-value">{{ summary.pending_review_count }}</td>
+            <td class="nowrap muted">{% if summary.last_capture_at %}{{ summary.last_capture_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
+            <td>
+              <span class="badge">llm:{{ summary.llm_provider }}</span>
+              <span class="badge">embeddings:{{ summary.embeddings_provider }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card fill-card">
+    <div class="section-head">
+      <h2>What Cairn Knows About You</h2>
+      <span class="muted">Active memories grouped by attribute, with source provenance and history.</span>
+    </div>
+    {% if grouped_memories %}
+      {% for attr, attr_items in grouped_memories %}
+      <h3>{{ attr | capitalize }} ({{ attr_items | length }})</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fact</th>
+              <th>Client</th>
+              <th>Conversation</th>
+              <th>Date</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for mem in attr_items %}
+            <tr>
+              <td class="fact-cell">
+                <div>{{ mem.fact }}</div>
+                {% set prior = history_by_memory_id.get(mem.id, []) %}
+                {% if prior %}
+                <div class="muted">
+                  {% for old in prior %}
+                  <div>Replaced ({{ old.superseded_at.strftime("%Y-%m-%d") }}): {{ old.fact }}</div>
+                  {% endfor %}
+                </div>
+                {% endif %}
+              </td>
+              <td><span class="badge">{{ mem.client_source }}</span></td>
+              <td class="nowrap muted">{{ mem.conversation_id or "-" }}</td>
+              <td class="nowrap muted">{{ mem.created_at.strftime("%Y-%m-%d") }}</td>
+              <td class="actions-cell">
+                <form class="inline-form" method="post" action="/memories/{{ mem.id }}/edit">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next_path" value="/about">
+                  <input type="text" name="fact" value="{{ mem.fact }}" maxlength="300" required aria-label="Edit fact">
+                  <button type="submit" class="primary">Edit</button>
+                </form>
+                <form class="inline-form" method="post" action="/memories/{{ mem.id }}/forget" data-confirm-title="Forget memory" data-confirm="Do you really want to forget this memory? This permanently deletes it.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next_path" value="/about">
+                  <button type="submit" class="danger">Forget</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endfor %}
+    {% else %}
+    <p class="muted">No active memories stored yet.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

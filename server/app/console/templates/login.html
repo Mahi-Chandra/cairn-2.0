@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="login-shell">
+  <div class="card login-card">
+    <h1>Sign in to {{ product_name }}</h1>
+    {% if error_message %}
+    <div class="alert">{{ error_message }}</div>
+    {% endif %}
+    {% if configured %}
+    <p class="muted">Sign in with your Google account to manage API keys and review quarantined memories.</p>
+    <p><a href="/auth/google/login"><button type="button" class="primary">Sign in with Google</button></a></p>
+    {% else %}
+    <div class="alert">
+      <strong>Login not configured.</strong> Set <code>GOOGLE_CLIENT_ID</code> and
+      <code>GOOGLE_CLIENT_SECRET</code> in your environment to enable Google sign-in.
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

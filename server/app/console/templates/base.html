@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b0c">
+  <title>{{ title }} - {{ product_name }} Console</title>
+  <link rel="stylesheet" href="/console/static/style.css?v=4">
+</head>
+<body>
+  <div class="bg" aria-hidden="true">
+    <div class="bg-scrim"></div>
+  </div>
+  <header>
+    <div class="header-inner">
+      <a class="brand-link" href="/">
+        <span>{{ product_name.lower() }}</span>
+        <span class="brand-sub">console</span>
+      </a>
+      {% if current_user %}
+      <nav>
+        <a href="/about"{% if active_path == "/about" %} class="active"{% endif %}>What Cairn Knows</a>
+        <a href="/keys"{% if active_path == "/keys" %} class="active"{% endif %}>API Keys</a>
+        <a href="/review"{% if active_path == "/review" %} class="active"{% endif %}>Review Queue</a>
+        <a href="/memories"{% if active_path == "/memories" %} class="active"{% endif %}>Memories</a>
+        <a href="/raw-inputs"{% if active_path == "/raw-inputs" %} class="active"{% endif %}>Raw Inputs</a>
+        <span class="user-email">{{ current_user.email }}</span>
+        <form class="inline-form" method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">Log out</button>
+        </form>
+      </nav>
+      {% else %}
+      <nav>
+        <a href="/">Home</a>
+      </nav>
+      {% endif %}
+    </div>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <h3 id="confirm-title">Confirm deletion</h3>
+    <p id="confirm-message" class="muted">Do you really want to delete this?</p>
+    <div class="confirm-actions">
+      <button id="confirm-no" type="button">No</button>
+      <button id="confirm-yes" type="button" class="danger">Confirm</button>
+    </div>
+  </dialog>
+
+  <script src="/console/static/console.js" defer></script>
+</body>
+</html>

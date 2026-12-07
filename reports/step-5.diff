@@ -1,0 +1,1878 @@
+diff --git a/BUILD_LOG.md b/BUILD_LOG.md
+index 68804c1..2950a12 100644
+--- a/BUILD_LOG.md
++++ b/BUILD_LOG.md
+@@ -36,3 +36,10 @@ Chronological record of build steps, verifications, and outcomes for Cairn.
+ - **Sub-agents:** 4A (Schemas), 4B (Pipeline and Service), 4C (Tests)
+ - **Built:** Pre-Step 4 fixes (`hide_parameters=True` on all engines, catch-all 500 `internal_error` handler + `uvicorn.error` log filter, expanded `normalize_policy_text` for leading symbols/numbering and punctuation runs, `disable_existing_loggers=False` in Alembic `env.py`), write-path Pydantic schemas (`app/memory/schemas.py`), ingestion/chunking/advisory-lock/S1–S3 supersession pipeline (`app/memory/pipeline.py`), memory service (`app/memory/service.py`), and write-path/concurrency/trust tests (`tests/test_write_path.py`).
+ - **Verified:** `ruff check`, `ruff format --check`, `mypy app migrations tests scripts`, and `pytest -q` (`188 passed` against real Compose PostgreSQL + pgvector).
++
++## Step 5 — Read Path
++- **Date:** 2026-11-28
++- **Branch:** `app-build`
++- **Sub-agents:** 5A (Search), 5B (Profile), 5C (Tests)
++- **Built:** Pre-Step 5 fixes (`forget_as_key`/`forget_as_console`, `AddMemoryResult.truncated`, short-circuit first duplicate in `resolve_and_store_active_fact`, `low_effective_trust` reason precedence, mid-batch `judge` rollback & `0.80`/`0.79` boundary tests), hybrid pgvector + tsvector RRF search (`app/memory/search.py`) with `SET LOCAL hnsw.iterative_scan = strict_order` and `nomic-embed-text` task prefixes (`prepare_embed_texts`), search/profile schemas (`app/memory/schemas.py`), `search_memories`/`get_profile` service functions (`app/memory/service.py`), and search/profile/scoping/HNSW tests (`tests/test_search.py`).
++- **Verified:** `EXPLAIN` multi-user HNSW test (`0` rows without `iterative_scan` vs `50` rows with `strict_order`), `ruff check`, `ruff format --check`, `mypy app migrations tests scripts`, and `pytest -q` (`198 passed`).
+diff --git a/DECISIONS.md b/DECISIONS.md
+index bb5a2f7..ad1f5c3 100644
+--- a/DECISIONS.md
++++ b/DECISIONS.md
+@@ -66,3 +66,16 @@ Architectural and tooling decisions made during the Cairn build.
+ - **Deterministic Per-`(user_id, container_tag)` Advisory Lock**: `acquire_container_lock` hashes `f"{user_id}:{container_tag}"` with SHA-256 (first 8 bytes signed big-endian 64-bit integer) and takes `pg_advisory_xact_lock(:lock_key)` around S1–S3 and memory inserts so concurrent adds to the same container serialize cleanly.
+ - **Supersession Threshold & Multi-Candidate Precedence**: `find_supersession_candidates` uses `cosine_distance <= 0.200001` (accounting for pgvector `float32` precision at cosine similarity `0.80`) scoped by `(user_id, container_tag, status='active')`, limit 5. `resolve_and_store_active_fact` evaluates all candidates: duplicate corroboration takes precedence (S2, T6); otherwise, if any contradicting candidate has strictly higher `effective_trust`, the new fact is quarantined leaving existing memories untouched, else all contradicting candidates are superseded in one transaction (S3). Quarantined-bound facts skip S1–S3 completely (T5).
+ - **Zero Fact Content in Events (T10, S5)**: All `MemoryEvent.detail` payloads store only metadata (`source`, `declared_trust`, `effective_trust`, `is_instruction`, `reason`, `superseded_by`, `superseded_count`, `conflicting_memory_ids`, `previous_status`) and never store fact text. `forget_memory` records the `forgotten` event before hard-deleting `Memory` so `ON DELETE SET NULL` preserves audit history.
++
++## Pre-Step 5 Fixes
++- **Split Forget Entrypoints (`forget_as_key` / `forget_as_console`)**: Replaced `forget_memory(..., key_ceiling=None)` with `forget_as_key(db, principal=..., memory_id=...)` (always enforcing T8 and T11) and `forget_as_console(db, user_id=..., memory_id=...)` (enforcing T11 without key ceiling), sharing `_load_user_memory` and `_delete_memory_with_event` with no optional ceiling parameter.
++- **`AddMemoryResult.truncated` Flag**: Added `truncated: bool = False` to `AddMemoryResult` and set it `True` in `ingest_memories` whenever the `MAX_FACTS_PER_ADD` (20) cap stops extraction or drops remaining facts.
++- **Short-Circuit Duplicate Judging**: `resolve_and_store_active_fact` breaks immediately on the first `"duplicate"` verdict (since S2 corroborates once without inserting or superseding), while still judging all candidates when no duplicate occurs.
++- **Quarantine Reason Precedence**: `ingest_memories` always records `"reason": "low_effective_trust"` whenever `effective_trust == "low"` (even if `is_instruction` is `True`), reserving `"instruction_requires_high_trust"` for `effective_trust == "medium"` with `is_instruction=True`.
++- **Mid-Judgement Rollback & S1 Boundary Tests**: Added tests verifying mid-batch `judge` `LLMUnavailableError` rolls back memories/events while preserving `raw_inputs`, distinct validation test names, and exact S1 similarity boundaries (`0.80` included vs `0.79` excluded).
++
++## Step 5 — Read Path
++- **HNSW Filtered Scan Recall (`pgvector 0.8.7` EXPLAIN Verification)**: Built a multi-user fixture (`300` User B rows near the query vector and `100` User A rows further away, `ANALYZE memories`, `enable_seqscan = off`, `ix_memories_user_container_status` absent) and ran `EXPLAIN` on the filtered `user_id`/`container_tag`/`status` cosine query. With default `hnsw.ef_search = 40`, `Index Scan using ix_memories_embedding_hnsw` returned `0` rows for User A because User B's rows exhausted the `ef_search` budget. With `SET LOCAL hnsw.iterative_scan = strict_order`, the HNSW scan returned all `50` requested User A rows. Therefore `search_memories` executes `SET LOCAL hnsw.iterative_scan = strict_order` before the vector candidate query while scoping strictly by `(user_id, container_tag, status)` in SQL.
++- **`nomic-embed-text` Task Prefixes**: Verified against the `nomic-ai/nomic-embed-text-v1.5` and Ollama `nomic-embed-text` model cards that asymmetric retrieval uses `"search_document: "` for stored facts and `"search_query: "` for search queries. Added `prepare_embed_texts(texts, *, task, provider)` in `app/memory/search.py` (used by `ingest_memories` with `task="search_document"` and `search_memories` with `task="search_query"`), applying prefixes only when `isinstance(provider, OllamaProvider)` and `"nomic-embed-text" in provider.embed_model` so `FakeProvider` word-overlap hashing and direct `OllamaProvider.embed` tests stay unskewed.
++- **Hybrid RRF Scoring & Deterministic Tie-Breaking**: Vector and keyword (`websearch_to_tsquery('english', q)` + `ts_rank_cd`) pools each return up to `50` user/container/status-scoped candidates ordered with `Memory.id.asc()` tie-breaker, fused via RRF (`k = 60`), weighted by trust (`high=1.0`, `medium=0.9`, `low=0.6`) and recency `max(0.5, exp(-age_days / 180.0))`, and sorted deterministically by `(final, created_at_utc, str(id))`.
++- **Profile Window & Status Filtering**: `get_profile` enforces `status == "active"` (Rule T4), `user_id` + `container_tag` scoping (Rule T11), limit `20` newest-first for `static` (`kind='stable'`) and `dynamic` (`kind='recent'` within last `30` days).
+diff --git a/server/app/memory/pipeline.py b/server/app/memory/pipeline.py
+index dca8dbe..9924820 100644
+--- a/server/app/memory/pipeline.py
++++ b/server/app/memory/pipeline.py
+@@ -30,6 +30,7 @@ from app.memory.schemas import (
+     AddMemoryResult,
+     CreatedMemoryItem,
+ )
++from app.memory.search import prepare_embed_texts
+ from app.models import Memory, MemoryEvent, RawInput
+ from app.providers.base import ExtractedFact, ExtractionFailedError, FactKind, LLMProvider
+ 
+@@ -179,9 +180,9 @@ def resolve_and_store_active_fact(
+     for candidate in candidates:
+         verdict = provider.judge(fact, candidate.fact)
+         if verdict == "duplicate":
+-            if duplicate_candidate is None:
+-                duplicate_candidate = candidate
+-        elif verdict == "contradicts":
++            duplicate_candidate = candidate
++            break
++        if verdict == "contradicts":
+             contradicting_candidates.append(candidate)
+ 
+     now = datetime.now(UTC)
+@@ -377,12 +378,17 @@ def ingest_memories(
+     chunks = chunk_content(content, max_chunk_chars=MAX_CHUNK_CHARS)
+     kept_facts: list[ExtractedFact] = []
+     dropped = 0
++    truncated = False
+ 
+-    for chunk in chunks:
++    for chunk_idx, chunk in enumerate(chunks):
+         if len(kept_facts) >= MAX_FACTS_PER_ADD:
++            truncated = True
+             break
+         extracted = provider.extract(chunk)
+         for item in extracted:
++            if len(kept_facts) >= MAX_FACTS_PER_ADD:
++                truncated = True
++                break
+             fact_text = item.fact.strip()
+             if not fact_text or len(fact_text) > MAX_FACT_CHARS:
+                 dropped += 1
+@@ -394,17 +400,26 @@ def ingest_memories(
+                     is_instruction=item.is_instruction,
+                 )
+             )
+-            if len(kept_facts) >= MAX_FACTS_PER_ADD:
+-                break
++        if truncated:
++            break
++        if len(kept_facts) >= MAX_FACTS_PER_ADD and chunk_idx < len(chunks) - 1:
++            truncated = True
++            break
+ 
+     if not kept_facts:
+         return AddMemoryResult(
+             raw_input_id=raw_input_id,
+             memories=[],
+             counts=AddCounts(dropped=dropped),
++            truncated=truncated,
+         )
+ 
+-    embeddings = provider.embed([item.fact for item in kept_facts])
++    embed_inputs = prepare_embed_texts(
++        [item.fact for item in kept_facts],
++        task="search_document",
++        provider=provider,
++    )
++    embeddings = provider.embed(embed_inputs)
+     if len(embeddings) != len(kept_facts):
+         raise ExtractionFailedError("Embedding count did not match extracted fact count.")
+ 
+@@ -446,9 +461,9 @@ def ingest_memories(
+                         actor=actor,
+                         detail={
+                             "reason": (
+-                                "instruction_requires_high_trust"
+-                                if is_instruction
+-                                else "low_effective_trust"
++                                "low_effective_trust"
++                                if effective_trust == "low"
++                                else "instruction_requires_high_trust"
+                             ),
+                             "source": source,
+                             "declared_trust": declared_trust,
+@@ -500,4 +515,5 @@ def ingest_memories(
+         raw_input_id=raw_input_id,
+         memories=result_items,
+         counts=counts,
++        truncated=truncated,
+     )
+diff --git a/server/app/memory/schemas.py b/server/app/memory/schemas.py
+index 7fdba8f..6613154 100644
+--- a/server/app/memory/schemas.py
++++ b/server/app/memory/schemas.py
+@@ -1,4 +1,4 @@
+-"""Pydantic v2 request, response, and service schemas for memory write operations."""
++"""Pydantic v2 request, response, and service schemas for memory write and read operations."""
+ 
+ import re
+ import uuid
+@@ -16,6 +16,17 @@ MAX_CONTENT_CHARS = 20_000
+ MAX_FACT_CHARS = 300
+ MAX_FACTS_PER_ADD = 20
+ MAX_CHUNK_CHARS = 4_000
++MAX_SEARCH_LIMIT = 50
++DEFAULT_SEARCH_LIMIT = 10
++PROFILE_ITEM_LIMIT = 20
++PROFILE_DYNAMIC_DAYS = 30
++
++
++def _validate_container_tag_value(value: str) -> str:
++    """Validate container_tag against the 1..64 allowed character pattern."""
++    if CONTAINER_TAG_RE.fullmatch(value) is None:
++        raise ValueError(f"container_tag must match {CONTAINER_TAG_PATTERN}")
++    return value
+ 
+ 
+ class AddMemoryRequest(BaseModel):
+@@ -38,9 +49,7 @@ class AddMemoryRequest(BaseModel):
+     @classmethod
+     def validate_container_tag(cls, value: str) -> str:
+         """Validate container_tag against the 1..64 allowed character pattern."""
+-        if CONTAINER_TAG_RE.fullmatch(value) is None:
+-            raise ValueError(f"container_tag must match {CONTAINER_TAG_PATTERN}")
+-        return value
++        return _validate_container_tag_value(value)
+ 
+ 
+ class CreatedMemoryItem(BaseModel):
+@@ -72,6 +81,7 @@ class AddMemoryResult(BaseModel):
+     raw_input_id: uuid.UUID
+     memories: list[CreatedMemoryItem]
+     counts: AddCounts
++    truncated: bool = False
+ 
+ 
+ class MemoryEventItem(BaseModel):
+@@ -85,3 +95,80 @@ class MemoryEventItem(BaseModel):
+     actor: str
+     detail: dict[str, Any]
+     created_at: datetime
++
++
++class SearchRequest(BaseModel):
++    """Caller payload for hybrid semantic + full-text memory search."""
++
++    q: str = Field(min_length=1)
++    container_tag: str = Field(default="default")
++    limit: int = Field(default=DEFAULT_SEARCH_LIMIT, ge=1, le=MAX_SEARCH_LIMIT)
++    include_unverified: bool = False
++
++    @field_validator("q")
++    @classmethod
++    def validate_q_not_blank(cls, value: str) -> str:
++        """Reject whitespace-only search queries without echoing caller text."""
++        if not value.strip():
++            raise ValueError("q must not be empty or whitespace only.")
++        return value
++
++    @field_validator("container_tag")
++    @classmethod
++    def validate_container_tag(cls, value: str) -> str:
++        """Validate container_tag against the 1..64 allowed character pattern."""
++        return _validate_container_tag_value(value)
++
++
++class SearchWhy(BaseModel):
++    """Per-result scoring breakdown for hybrid RRF, trust, and recency ranking."""
++
++    vector_rank: int | None
++    keyword_rank: int | None
++    rrf: float
++    trust_weight: float
++    recency_factor: float
++    final: float
++
++
++class SearchMemoryItem(BaseModel):
++    """Single ranked memory item returned from hybrid search."""
++
++    id: uuid.UUID
++    fact: str
++    kind: FactKind
++    source: SourceType
++    trust: TrustLevel
++    status: MemoryStatus
++    unverified: bool
++    is_instruction: bool = False
++    created_at: datetime
++    score: float
++    why: SearchWhy
++
++
++class SearchResult(BaseModel):
++    """Response payload for memory search queries."""
++
++    memories: list[SearchMemoryItem]
++
++
++class ProfileMemoryItem(BaseModel):
++    """Active memory item included in a user's static or dynamic profile."""
++
++    model_config = ConfigDict(from_attributes=True)
++
++    id: uuid.UUID
++    fact: str
++    kind: FactKind
++    source: SourceType
++    trust: TrustLevel
++    status: MemoryStatus
++    created_at: datetime
++
++
++class ProfileResult(BaseModel):
++    """Static (stable) and dynamic (recent) user profile memory slices."""
++
++    static: list[ProfileMemoryItem]
++    dynamic: list[ProfileMemoryItem]
+diff --git a/server/app/memory/search.py b/server/app/memory/search.py
+new file mode 100644
+index 0000000..26268ee
+--- /dev/null
++++ b/server/app/memory/search.py
+@@ -0,0 +1,177 @@
++"""Hybrid semantic (pgvector) + full-text (tsvector) search and RRF ranking."""
++
++import math
++import uuid
++from datetime import UTC, datetime
++from typing import Literal, cast
++
++from sqlalchemy import func, select, text
++from sqlalchemy.orm import Session
++
++from app.errors import InvalidRequestError
++from app.memory.policy import MemoryStatus, SourceType, TrustLevel
++from app.memory.schemas import (
++    CONTAINER_TAG_RE,
++    DEFAULT_SEARCH_LIMIT,
++    MAX_SEARCH_LIMIT,
++    SearchMemoryItem,
++    SearchResult,
++    SearchWhy,
++)
++from app.models import Memory
++from app.providers.base import ExtractionFailedError, FactKind, LLMProvider
++from app.providers.ollama import OllamaProvider
++
++RRF_K = 60
++CANDIDATE_POOL_SIZE = 50
++RECENCY_HALFLIFE_DAYS = 180.0
++MIN_RECENCY_FACTOR = 0.5
++TRUST_WEIGHTS: dict[TrustLevel, float] = {
++    "high": 1.0,
++    "medium": 0.9,
++    "low": 0.6,
++}
++
++_NOMIC_TASK_PREFIXES: tuple[str, ...] = ("search_document: ", "search_query: ")
++
++
++def prepare_embed_texts(
++    texts: list[str],
++    *,
++    task: Literal["search_document", "search_query"],
++    provider: LLMProvider,
++) -> list[str]:
++    """Apply nomic-embed-text task prefixes only for OllamaProvider using nomic-embed-text."""
++    if isinstance(provider, OllamaProvider) and "nomic-embed-text" in provider.embed_model:
++        prefix = f"{task}: "
++        return [
++            item if item.startswith(_NOMIC_TASK_PREFIXES) else f"{prefix}{item}" for item in texts
++        ]
++    return texts
++
++
++def _validate_search_inputs(q: str, container_tag: str, limit: int) -> None:
++    """Validate search inputs without echoing query text (Rule T10)."""
++    if not q or not q.strip():
++        raise InvalidRequestError("q must not be empty or whitespace only.")
++    if CONTAINER_TAG_RE.fullmatch(container_tag) is None:
++        raise InvalidRequestError("Invalid container_tag.")
++    if isinstance(limit, bool) or limit < 1 or limit > MAX_SEARCH_LIMIT:
++        raise InvalidRequestError(f"limit must be between 1 and {MAX_SEARCH_LIMIT}.")
++
++
++def _ensure_utc(value: datetime) -> datetime:
++    """Normalize a datetime to UTC-aware for safe age arithmetic."""
++    if value.tzinfo is None:
++        return value.replace(tzinfo=UTC)
++    return value.astimezone(UTC)
++
++
++def search_memories(
++    db: Session,
++    *,
++    provider: LLMProvider,
++    user_id: uuid.UUID,
++    q: str,
++    container_tag: str = "default",
++    limit: int = DEFAULT_SEARCH_LIMIT,
++    include_unverified: bool = False,
++    now: datetime | None = None,
++) -> SearchResult:
++    """Execute user-scoped hybrid vector + full-text search with RRF, trust, and recency."""
++    _validate_search_inputs(q, container_tag, limit)
++
++    allowed_statuses: tuple[MemoryStatus, ...] = (
++        ("active", "quarantined") if include_unverified else ("active",)
++    )
++
++    embed_inputs = prepare_embed_texts([q], task="search_query", provider=provider)
++    embeddings = provider.embed(embed_inputs)
++    if not embeddings:
++        raise ExtractionFailedError("Embedding provider returned no vectors.")
++    query_vec = embeddings[0]
++
++    # Ensure pgvector HNSW filtered scans do not drop same-user matches when other users
++    # dominate global nearest neighbors (Rule T11).
++    db.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
++
++    vector_stmt = (
++        select(Memory)
++        .where(
++            Memory.user_id == user_id,
++            Memory.container_tag == container_tag,
++            Memory.status.in_(allowed_statuses),
++        )
++        .order_by(Memory.embedding.cosine_distance(query_vec).asc(), Memory.id.asc())
++        .limit(CANDIDATE_POOL_SIZE)
++    )
++    vector_candidates = list(db.execute(vector_stmt).scalars().all())
++
++    tsq = func.websearch_to_tsquery("english", q)
++    keyword_stmt = (
++        select(Memory)
++        .where(
++            Memory.user_id == user_id,
++            Memory.container_tag == container_tag,
++            Memory.status.in_(allowed_statuses),
++            Memory.tsv.op("@@")(tsq),
++        )
++        .order_by(func.ts_rank_cd(Memory.tsv, tsq).desc(), Memory.id.asc())
++        .limit(CANDIDATE_POOL_SIZE)
++    )
++    keyword_candidates = list(db.execute(keyword_stmt).scalars().all())
++
++    vector_ranks: dict[uuid.UUID, int] = {
++        mem.id: rank for rank, mem in enumerate(vector_candidates, start=1)
++    }
++    keyword_ranks: dict[uuid.UUID, int] = {
++        mem.id: rank for rank, mem in enumerate(keyword_candidates, start=1)
++    }
++
++    candidates_by_id: dict[uuid.UUID, Memory] = {}
++    for mem in vector_candidates:
++        candidates_by_id[mem.id] = mem
++    for mem in keyword_candidates:
++        candidates_by_id.setdefault(mem.id, mem)
++
++    current_time = _ensure_utc(now if now is not None else datetime.now(UTC))
++
++    scored: list[tuple[tuple[float, datetime, str], SearchMemoryItem]] = []
++    for mem_id, mem in candidates_by_id.items():
++        v_rank = vector_ranks.get(mem_id)
++        k_rank = keyword_ranks.get(mem_id)
++        rrf = (1.0 / (RRF_K + v_rank) if v_rank is not None else 0.0) + (
++            1.0 / (RRF_K + k_rank) if k_rank is not None else 0.0
++        )
++
++        trust_level = cast(TrustLevel, mem.effective_trust)
++        trust_weight = TRUST_WEIGHTS[trust_level]
++        created_at_utc = _ensure_utc(mem.created_at)
++        age_days = max(0.0, (current_time - created_at_utc).total_seconds() / 86400.0)
++        recency_factor = max(MIN_RECENCY_FACTOR, math.exp(-age_days / RECENCY_HALFLIFE_DAYS))
++        final = rrf * trust_weight * recency_factor
++
++        item = SearchMemoryItem(
++            id=mem.id,
++            fact=mem.fact,
++            kind=cast(FactKind, mem.kind),
++            source=cast(SourceType, mem.source),
++            trust=trust_level,
++            status=cast(MemoryStatus, mem.status),
++            unverified=(mem.status == "quarantined"),
++            is_instruction=mem.is_instruction,
++            created_at=mem.created_at,
++            score=final,
++            why=SearchWhy(
++                vector_rank=v_rank,
++                keyword_rank=k_rank,
++                rrf=rrf,
++                trust_weight=trust_weight,
++                recency_factor=recency_factor,
++                final=final,
++            ),
++        )
++        scored.append(((final, created_at_utc, str(mem.id)), item))
++
++    scored.sort(key=lambda entry: entry[0], reverse=True)
++    return SearchResult(memories=[item for _, item in scored[:limit]])
+diff --git a/server/app/memory/service.py b/server/app/memory/service.py
+index 9cf6301..752320f 100644
+--- a/server/app/memory/service.py
++++ b/server/app/memory/service.py
+@@ -1,18 +1,29 @@
+ """High-level memory business-logic service called by API routes, MCP tools, and console."""
+ 
+ import uuid
++from datetime import UTC, datetime, timedelta
+ from typing import cast
+ 
+ from sqlalchemy import select
+ from sqlalchemy.orm import Session
+ 
+ from app.auth.keys import Principal
+-from app.errors import ForbiddenByTrustError, NotFoundError
++from app.errors import ForbiddenByTrustError, InvalidRequestError, NotFoundError
+ from app.memory.pipeline import ingest_memories
+-from app.memory.policy import SourceType, TrustLevel, can_key_forget
+-from app.memory.schemas import AddMemoryResult
++from app.memory.policy import MemoryStatus, SourceType, TrustLevel, can_key_forget
++from app.memory.schemas import (
++    CONTAINER_TAG_RE,
++    DEFAULT_SEARCH_LIMIT,
++    PROFILE_DYNAMIC_DAYS,
++    PROFILE_ITEM_LIMIT,
++    AddMemoryResult,
++    ProfileMemoryItem,
++    ProfileResult,
++    SearchResult,
++)
++from app.memory.search import search_memories as _search_memories
+ from app.models import Memory, MemoryEvent
+-from app.providers.base import LLMProvider
++from app.providers.base import FactKind, LLMProvider
+ 
+ 
+ def add_memories(
+@@ -35,29 +46,31 @@ def add_memories(
+     )
+ 
+ 
+-def forget_memory(
++def _load_user_memory(
+     db: Session,
+     *,
+     user_id: uuid.UUID,
+     memory_id: uuid.UUID,
+-    actor: str,
+-    key_ceiling: TrustLevel | None = None,
+-) -> None:
+-    """Hard-delete a user-owned memory after enforcing T8/T11/S5 and recording an audit event."""
++) -> Memory:
++    """Load a memory scoped by user_id (Rule T11), raising 404 NotFoundError if absent."""
+     memory = db.execute(
+         select(Memory).where(Memory.id == memory_id, Memory.user_id == user_id)
+     ).scalar_one_or_none()
+     if memory is None:
+         raise NotFoundError("Memory not found.")
++    return memory
+ 
+-    if key_ceiling is not None and not can_key_forget(
+-        key_ceiling, cast(TrustLevel, memory.effective_trust)
+-    ):
+-        raise ForbiddenByTrustError("API key trust ceiling cannot forget this memory.")
+ 
++def _delete_memory_with_event(
++    db: Session,
++    memory: Memory,
++    *,
++    actor: str,
++) -> None:
++    """Record a content-free forgotten event, hard-delete the memory row (S5), and commit."""
+     db.add(
+         MemoryEvent(
+-            user_id=user_id,
++            user_id=memory.user_id,
+             memory_id=memory.id,
+             event="forgotten",
+             actor=actor,
+@@ -70,3 +83,108 @@ def forget_memory(
+     db.flush()
+     db.delete(memory)
+     db.commit()
++
++
++def forget_as_key(
++    db: Session,
++    *,
++    principal: Principal,
++    memory_id: uuid.UUID,
++) -> None:
++    """Hard-delete a user-owned memory for an API key, always enforcing T8 and T11."""
++    memory = _load_user_memory(db, user_id=principal.user_id, memory_id=memory_id)
++    if not can_key_forget(principal.max_trust, cast(TrustLevel, memory.effective_trust)):
++        raise ForbiddenByTrustError("API key trust ceiling cannot forget this memory.")
++    _delete_memory_with_event(db, memory, actor=f"key:{principal.key_id}")
++
++
++def forget_as_console(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    memory_id: uuid.UUID,
++) -> None:
++    """Hard-delete any memory owned by the signed-in console user (T8, T11, S5)."""
++    memory = _load_user_memory(db, user_id=user_id, memory_id=memory_id)
++    _delete_memory_with_event(db, memory, actor=f"user:{user_id}")
++
++
++def search_memories(
++    db: Session,
++    *,
++    principal: Principal,
++    provider: LLMProvider,
++    q: str,
++    container_tag: str = "default",
++    limit: int = DEFAULT_SEARCH_LIMIT,
++    include_unverified: bool = False,
++    now: datetime | None = None,
++) -> SearchResult:
++    """Run hybrid memory search scoped to the authenticated principal's user_id (Rule T11)."""
++    return _search_memories(
++        db,
++        provider=provider,
++        user_id=principal.user_id,
++        q=q,
++        container_tag=container_tag,
++        limit=limit,
++        include_unverified=include_unverified,
++        now=now,
++    )
++
++
++def _to_profile_item(row: Memory) -> ProfileMemoryItem:
++    """Map an active Memory ORM row to a ProfileMemoryItem schema."""
++    return ProfileMemoryItem(
++        id=row.id,
++        fact=row.fact,
++        kind=cast(FactKind, row.kind),
++        source=cast(SourceType, row.source),
++        trust=cast(TrustLevel, row.effective_trust),
++        status=cast(MemoryStatus, row.status),
++        created_at=row.created_at,
++    )
++
++
++def get_profile(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    container_tag: str = "default",
++    now: datetime | None = None,
++) -> ProfileResult:
++    """Return user/container-scoped active stable and recent (30d) profile memories (T4, T11)."""
++    if CONTAINER_TAG_RE.fullmatch(container_tag) is None:
++        raise InvalidRequestError("Invalid container_tag.")
++
++    if now is None:
++        current_time = datetime.now(UTC)
++    elif now.tzinfo is None:
++        current_time = now.replace(tzinfo=UTC)
++    else:
++        current_time = now.astimezone(UTC)
++
++    cutoff = current_time - timedelta(days=PROFILE_DYNAMIC_DAYS)
++    base_filters = (
++        Memory.user_id == user_id,
++        Memory.container_tag == container_tag,
++        Memory.status == "active",
++    )
++    static_stmt = (
++        select(Memory)
++        .where(*base_filters, Memory.kind == "stable")
++        .order_by(Memory.created_at.desc(), Memory.id.desc())
++        .limit(PROFILE_ITEM_LIMIT)
++    )
++    dynamic_stmt = (
++        select(Memory)
++        .where(*base_filters, Memory.kind == "recent", Memory.created_at >= cutoff)
++        .order_by(Memory.created_at.desc(), Memory.id.desc())
++        .limit(PROFILE_ITEM_LIMIT)
++    )
++    static_rows = db.execute(static_stmt).scalars().all()
++    dynamic_rows = db.execute(dynamic_stmt).scalars().all()
++    return ProfileResult(
++        static=[_to_profile_item(row) for row in static_rows],
++        dynamic=[_to_profile_item(row) for row in dynamic_rows],
++    )
+diff --git a/server/tests/test_search.py b/server/tests/test_search.py
+new file mode 100644
+index 0000000..553b789
+--- /dev/null
++++ b/server/tests/test_search.py
+@@ -0,0 +1,871 @@
++"""Hybrid search, profile, scoping, RRF math, nomic prefix, and HNSW iterative scan tests."""
++
++import json
++import math
++import uuid
++from collections.abc import Callable
++from datetime import UTC, datetime, timedelta
++from typing import cast
++
++import httpx
++import pytest
++import respx
++from sqlalchemy import text
++from sqlalchemy.orm import Session
++
++from app.auth.keys import Principal, create_api_key
++from app.config import EXPECTED_EMBED_DIM
++from app.errors import InvalidRequestError
++from app.memory.policy import KeyKind, MemoryStatus, SourceType, TrustLevel
++from app.memory.schemas import MAX_FACT_CHARS, MAX_SEARCH_LIMIT, PROFILE_ITEM_LIMIT
++from app.memory.search import MIN_RECENCY_FACTOR, RECENCY_HALFLIFE_DAYS, RRF_K, TRUST_WEIGHTS
++from app.memory.service import add_memories, get_profile, search_memories
++from app.models import Memory, User
++from app.providers.base import ExtractedFact, FactKind, JudgeVerdict
++from app.providers.fake import FakeProvider
++from app.providers.ollama import OllamaProvider
++
++OLLAMA_BASE_URL = "http://ollama.test"
++
++
++def _cosine_vector(cosine_sim_with_e0: float, *, dim: int = EXPECTED_EMBED_DIM) -> list[float]:
++    """Return a unit vector whose cosine similarity with e0=[1,0,...] equals cosine_sim_with_e0."""
++    clamped = max(-1.0, min(1.0, cosine_sim_with_e0))
++    vec = [0.0] * dim
++    vec[0] = clamped
++    vec[1] = math.sqrt(max(0.0, 1.0 - clamped * clamped))
++    return vec
++
++
++class SpyProvider:
++    """Deterministic in-memory LLMProvider with configurable extract/embed/judge hooks."""
++
++    def __init__(
++        self,
++        *,
++        extract_fn: Callable[[str], list[ExtractedFact]] | None = None,
++        embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
++        judge_fn: Callable[[str, str], JudgeVerdict] | None = None,
++    ) -> None:
++        self._extract_fn = extract_fn
++        self._embed_fn = embed_fn
++        self._judge_fn = judge_fn
++        self.extract_calls: list[str] = []
++        self.embed_calls: list[list[str]] = []
++        self.judge_calls: list[tuple[str, str]] = []
++
++    def extract(self, text: str) -> list[ExtractedFact]:
++        """Record extraction input and return scripted facts."""
++        self.extract_calls.append(text)
++        if self._extract_fn is not None:
++            return self._extract_fn(text)
++        return [
++            ExtractedFact(fact=text.strip()[:MAX_FACT_CHARS], kind="stable", is_instruction=False)
++        ]
++
++    def embed(self, texts: list[str]) -> list[list[float]]:
++        """Record embedding inputs and return scripted vectors."""
++        self.embed_calls.append(list(texts))
++        if self._embed_fn is not None:
++            return self._embed_fn(texts)
++        return [_cosine_vector(1.0) for _ in texts]
++
++    def judge(self, new_fact: str, existing_fact: str) -> JudgeVerdict:
++        """Record candidate comparison and return scripted verdict."""
++        self.judge_calls.append((new_fact, existing_fact))
++        if self._judge_fn is not None:
++            return self._judge_fn(new_fact, existing_fact)
++        return "unrelated"
++
++
++class RecordingFakeProvider(FakeProvider):
++    """FakeProvider subclass that records exact texts passed into embed()."""
++
++    def __init__(self, dim: int = EXPECTED_EMBED_DIM) -> None:
++        super().__init__(dim=dim)
++        self.embed_calls: list[list[str]] = []
++
++    def embed(self, texts: list[str]) -> list[list[float]]:
++        """Record inputs before delegating to FakeProvider.embed."""
++        self.embed_calls.append(list(texts))
++        return super().embed(texts)
++
++
++def _create_user_and_principal(
++    db: Session,
++    *,
++    max_trust: TrustLevel = "high",
++    kind: KeyKind = "assistant",
++    suffix: str | None = None,
++) -> Principal:
++    """Create and flush a User and ApiKey, returning the corresponding Principal."""
++    token = suffix or uuid.uuid4().hex[:8]
++    user = User(
++        google_sub=f"sub-{token}",
++        email=f"user-{token}@example.com",
++        name=f"User {token}",
++    )
++    db.add(user)
++    db.flush()
++    api_key, _raw = create_api_key(
++        db,
++        user_id=user.id,
++        name=f"key-{token}",
++        kind=kind,
++        max_trust=max_trust,
++    )
++    return Principal(
++        user_id=user.id,
++        key_id=api_key.id,
++        key_kind=cast(KeyKind, api_key.kind),
++        max_trust=cast(TrustLevel, api_key.max_trust),
++    )
++
++
++def _insert_memory(
++    db: Session,
++    *,
++    user_id: uuid.UUID,
++    fact: str,
++    embedding: list[float],
++    container_tag: str = "default",
++    kind: FactKind = "stable",
++    source: SourceType = "user_message",
++    declared_trust: TrustLevel = "high",
++    effective_trust: TrustLevel = "high",
++    status: MemoryStatus = "active",
++    is_instruction: bool = False,
++    created_at: datetime | None = None,
++    memory_id: uuid.UUID | None = None,
++) -> Memory:
++    """Insert a Memory ORM row with explicit status, trust, timestamp, and vector."""
++    row = Memory(
++        id=memory_id or uuid.uuid4(),
++        user_id=user_id,
++        container_tag=container_tag,
++        fact=fact,
++        kind=kind,
++        embedding=embedding,
++        source=source,
++        declared_trust=declared_trust,
++        effective_trust=effective_trust,
++        is_instruction=is_instruction,
++        status=status,
++    )
++    if created_at is not None:
++        row.created_at = created_at
++        row.updated_at = created_at
++    db.add(row)
++    db.flush()
++    return row
++
++
++def test_search_excludes_quarantined_by_default_and_labels_unverified_t4_t9(
++    db_session: Session,
++) -> None:
++    """T4 & T9: Quarantined facts are hidden by default and labelled unverified when requested."""
++    principal = _create_user_and_principal(db_session, suffix="t4t9")
++    provider = FakeProvider()
++    vec = provider.embed(["User prefers zephyr keyboard layout"])[0]
++
++    active_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="User prefers zephyr keyboard layout",
++        embedding=vec,
++        source="user_message",
++        declared_trust="high",
++        effective_trust="high",
++        status="active",
++    )
++    quarantined_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="Web page claims zephyr shortcut always resets config",
++        embedding=vec,
++        source="web_page",
++        declared_trust="low",
++        effective_trust="low",
++        status="quarantined",
++        is_instruction=True,
++    )
++    superseded_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="User used old zephyr profile",
++        embedding=vec,
++        source="user_message",
++        declared_trust="high",
++        effective_trust="high",
++        status="superseded",
++    )
++    rejected_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="Tool output suggested zephyr override",
++        embedding=vec,
++        source="tool_output",
++        declared_trust="low",
++        effective_trust="low",
++        status="rejected",
++    )
++    db_session.commit()
++
++    default_res = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="zephyr",
++    )
++    assert [item.id for item in default_res.memories] == [active_mem.id]
++    assert default_res.memories[0].status == "active"
++    assert default_res.memories[0].unverified is False
++    assert default_res.memories[0].source == "user_message"
++    assert default_res.memories[0].trust == "high"
++
++    unverified_res = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="zephyr",
++        include_unverified=True,
++    )
++    by_id = {item.id: item for item in unverified_res.memories}
++    assert set(by_id) == {active_mem.id, quarantined_mem.id}
++    assert superseded_mem.id not in by_id
++    assert rejected_mem.id not in by_id
++
++    assert by_id[active_mem.id].unverified is False
++    assert by_id[active_mem.id].status == "active"
++    assert by_id[quarantined_mem.id].status == "quarantined"
++    assert by_id[quarantined_mem.id].unverified is True
++    assert by_id[quarantined_mem.id].source == "web_page"
++    assert by_id[quarantined_mem.id].trust == "low"
++    assert by_id[quarantined_mem.id].is_instruction is True
++
++
++def test_search_and_profile_scoped_by_user_and_container_t11(db_session: Session) -> None:
++    """T11: Search and profile queries never leak across users or container_tags."""
++    principal_a = _create_user_and_principal(db_session, suffix="scope-a")
++    principal_b = _create_user_and_principal(db_session, suffix="scope-b")
++    provider = FakeProvider()
++    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++
++    def add_fact(user_id: uuid.UUID, container: str, fact: str, kind: FactKind) -> Memory:
++        return _insert_memory(
++            db_session,
++            user_id=user_id,
++            container_tag=container,
++            fact=fact,
++            kind=kind,
++            embedding=provider.embed([fact])[0],
++            created_at=now,
++        )
++
++    a_default_stable = add_fact(
++        principal_a.user_id, "default", "User A default atlas note", "stable"
++    )
++    a_work_stable = add_fact(
++        principal_a.user_id, "work", "User A work atlas architecture", "stable"
++    )
++    a_work_recent = add_fact(
++        principal_a.user_id, "work", "User A work atlas sprint today", "recent"
++    )
++    add_fact(principal_a.user_id, "personal", "User A personal atlas travel", "stable")
++    add_fact(principal_a.user_id, "personal", "User A personal atlas hike today", "recent")
++
++    b_default_stable = add_fact(
++        principal_b.user_id, "default", "User B default atlas spec", "stable"
++    )
++    add_fact(principal_b.user_id, "work", "User B work atlas secret", "stable")
++    add_fact(principal_b.user_id, "work", "User B work atlas release today", "recent")
++    db_session.commit()
++
++    work_search_a = search_memories(
++        db_session,
++        principal=principal_a,
++        provider=provider,
++        q="atlas",
++        container_tag="work",
++        now=now,
++    )
++    assert {item.id for item in work_search_a.memories} == {a_work_stable.id, a_work_recent.id}
++
++    work_profile_a = get_profile(
++        db_session,
++        user_id=principal_a.user_id,
++        container_tag="work",
++        now=now,
++    )
++    assert [item.id for item in work_profile_a.static] == [a_work_stable.id]
++    assert [item.id for item in work_profile_a.dynamic] == [a_work_recent.id]
++
++    default_search_a = search_memories(
++        db_session,
++        principal=principal_a,
++        provider=provider,
++        q="atlas",
++        container_tag="default",
++        now=now,
++    )
++    assert [item.id for item in default_search_a.memories] == [a_default_stable.id]
++
++    default_search_b = search_memories(
++        db_session,
++        principal=principal_b,
++        provider=provider,
++        q="atlas",
++        container_tag="default",
++        now=now,
++    )
++    assert [item.id for item in default_search_b.memories] == [b_default_stable.id]
++
++    default_profile_b = get_profile(
++        db_session,
++        user_id=principal_b.user_id,
++        container_tag="default",
++        now=now,
++    )
++    assert [item.id for item in default_profile_b.static] == [b_default_stable.id]
++    assert default_profile_b.dynamic == []
++
++
++def test_search_rrf_trust_recency_and_why_math(db_session: Session) -> None:
++    """Verify exact RRF, trust weight, recency decay/clamp, limit, and validation rules."""
++    principal = _create_user_and_principal(db_session, suffix="math")
++    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++    provider = SpyProvider(embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts])
++
++    # 52 fillers at cos_sim=0.8 push keyword_only (cos_sim=0.0) out of top-50 vector pool.
++    for idx in range(52):
++        _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            container_tag="rrf",
++            fact=f"Neutral filler record number {idx}",
++            embedding=_cosine_vector(0.8),
++            created_at=now,
++        )
++
++    dual = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="rrf",
++        fact="User studies quantum optics and quantum computing",
++        embedding=_cosine_vector(1.0),
++        created_at=now,
++    )
++    vector_only = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="rrf",
++        fact="User enjoys classical astrophysics research",
++        embedding=_cosine_vector(0.9),
++        created_at=now,
++    )
++    keyword_only = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="rrf",
++        fact="User reads quantum papers",
++        embedding=_cosine_vector(0.0),
++        created_at=now,
++    )
++    db_session.commit()
++
++    res_rrf = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="quantum",
++        container_tag="rrf",
++        limit=MAX_SEARCH_LIMIT,
++        now=now,
++    )
++    assert len(res_rrf.memories) == MAX_SEARCH_LIMIT
++
++    by_id = {item.id: item for item in res_rrf.memories}
++    dual_item = by_id[dual.id]
++    vec_item = by_id[vector_only.id]
++    kw_item = by_id[keyword_only.id]
++
++    assert dual_item.why.vector_rank == 1
++    assert dual_item.why.keyword_rank == 1
++    expected_dual_rrf = (1.0 / (RRF_K + 1)) + (1.0 / (RRF_K + 1))
++    assert dual_item.why.rrf == pytest.approx(expected_dual_rrf)
++    assert dual_item.why.trust_weight == 1.0
++    assert dual_item.why.recency_factor == pytest.approx(1.0)
++    assert dual_item.why.final == pytest.approx(expected_dual_rrf)
++    assert dual_item.score == dual_item.why.final
++
++    assert vec_item.why.vector_rank == 2
++    assert vec_item.why.keyword_rank is None
++    expected_vec_rrf = 1.0 / (RRF_K + 2)
++    assert vec_item.why.rrf == pytest.approx(expected_vec_rrf)
++    assert vec_item.why.final == pytest.approx(expected_vec_rrf)
++    assert vec_item.score == vec_item.why.final
++
++    assert kw_item.why.vector_rank is None
++    assert kw_item.why.keyword_rank == 2
++    expected_kw_rrf = 1.0 / (RRF_K + 2)
++    assert kw_item.why.rrf == pytest.approx(expected_kw_rrf)
++    assert kw_item.why.final == pytest.approx(expected_kw_rrf)
++    assert kw_item.score == kw_item.why.final
++
++    assert dual_item.score > vec_item.score
++    assert dual_item.score > kw_item.score
++
++    limited = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="quantum",
++        container_tag="rrf",
++        limit=5,
++        now=now,
++    )
++    assert len(limited.memories) == 5
++
++    # Stopword-only and punctuation-only queries must not raise SQL errors.
++    for edge_query in ("the and", "???"):
++        edge_res = search_memories(
++            db_session,
++            principal=principal,
++            provider=provider,
++            q=edge_query,
++            container_tag="rrf",
++            limit=5,
++            now=now,
++        )
++        assert len(edge_res.memories) == 5
++        assert all(item.why.keyword_rank is None for item in edge_res.memories)
++
++    # Validation errors on q, container_tag, and limit.
++    for bad_q in ("", "   \t\n"):
++        with pytest.raises(InvalidRequestError):
++            search_memories(db_session, principal=principal, provider=provider, q=bad_q)
++    for bad_tag in ("", "bad space", "invalid/tag", "a" * 65):
++        with pytest.raises(InvalidRequestError):
++            search_memories(
++                db_session,
++                principal=principal,
++                provider=provider,
++                q="quantum",
++                container_tag=bad_tag,
++            )
++    for bad_limit in (0, -1, MAX_SEARCH_LIMIT + 1, True):
++        with pytest.raises(InvalidRequestError):
++            search_memories(
++                db_session,
++                principal=principal,
++                provider=provider,
++                q="quantum",
++                limit=bad_limit,
++            )
++
++    # Trust weights: high=1.0, medium=0.9, low=0.6.
++    low_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="trust",
++        fact="User drank espresso earlier",
++        embedding=_cosine_vector(1.0),
++        source="web_page",
++        declared_trust="low",
++        effective_trust="low",
++        status="quarantined",
++        created_at=now,
++        memory_id=uuid.UUID(int=1),
++    )
++    med_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="trust",
++        fact="User likes espresso drinks",
++        embedding=_cosine_vector(0.95),
++        source="user_document",
++        declared_trust="medium",
++        effective_trust="medium",
++        status="active",
++        created_at=now,
++        memory_id=uuid.UUID(int=2),
++    )
++    high_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="trust",
++        fact="User brews espresso daily",
++        embedding=_cosine_vector(0.90),
++        source="user_message",
++        declared_trust="high",
++        effective_trust="high",
++        status="active",
++        created_at=now,
++        memory_id=uuid.UUID(int=3),
++    )
++    db_session.commit()
++
++    trust_res = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="espresso",
++        container_tag="trust",
++        include_unverified=True,
++        now=now,
++    )
++    assert [item.id for item in trust_res.memories] == [high_mem.id, med_mem.id, low_mem.id]
++    expected_weights: dict[uuid.UUID, float] = {
++        high_mem.id: TRUST_WEIGHTS["high"],
++        med_mem.id: TRUST_WEIGHTS["medium"],
++        low_mem.id: TRUST_WEIGHTS["low"],
++    }
++    assert expected_weights[high_mem.id] == 1.0
++    assert expected_weights[med_mem.id] == 0.9
++    assert expected_weights[low_mem.id] == 0.6
++    for item in trust_res.memories:
++        assert item.why.trust_weight == expected_weights[item.id]
++        assert item.why.final == pytest.approx(
++            item.why.rrf * item.why.trust_weight * item.why.recency_factor
++        )
++        assert item.score == item.why.final
++
++    # Recency factor: now vs 90 days old vs 365 days old clamped to 0.5.
++    fresh_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="recency",
++        fact="User rides a red bicycle",
++        embedding=_cosine_vector(0.90),
++        created_at=now,
++        memory_id=uuid.UUID(int=11),
++    )
++    ninety_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="recency",
++        fact="User tuned a blue bicycle",
++        embedding=_cosine_vector(0.95),
++        created_at=now - timedelta(days=90),
++        memory_id=uuid.UUID(int=12),
++    )
++    old_mem = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="recency",
++        fact="User bought a silver bicycle",
++        embedding=_cosine_vector(1.0),
++        created_at=now - timedelta(days=365),
++        memory_id=uuid.UUID(int=13),
++    )
++    db_session.commit()
++
++    recency_res = search_memories(
++        db_session,
++        principal=principal,
++        provider=provider,
++        q="bicycle",
++        container_tag="recency",
++        now=now,
++    )
++    assert [item.id for item in recency_res.memories] == [fresh_mem.id, ninety_mem.id, old_mem.id]
++    recency_by_id = {item.id: item for item in recency_res.memories}
++    assert recency_by_id[fresh_mem.id].why.recency_factor == pytest.approx(1.0)
++    assert recency_by_id[ninety_mem.id].why.recency_factor == pytest.approx(
++        math.exp(-90.0 / RECENCY_HALFLIFE_DAYS)
++    )
++    assert recency_by_id[old_mem.id].why.recency_factor == pytest.approx(MIN_RECENCY_FACTOR)
++    assert MIN_RECENCY_FACTOR == 0.5
++    for item in recency_res.memories:
++        assert item.why.final == pytest.approx(
++            item.why.rrf * item.why.trust_weight * item.why.recency_factor
++        )
++        assert item.score == item.why.final
++
++
++def test_search_multi_user_hnsw_iterative_scan_finds_all_user_matches(
++    db_session: Session,
++) -> None:
++    """HNSW iterative_scan=strict_order recovers all User A rows behind 150 closer User B rows."""
++    principal_a = _create_user_and_principal(db_session, suffix="hnsw-a")
++    principal_b = _create_user_and_principal(db_session, suffix="hnsw-b")
++    provider = SpyProvider(embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts])
++
++    for idx in range(150):
++        _insert_memory(
++            db_session,
++            user_id=principal_b.user_id,
++            fact=f"Beta background noise item {idx}",
++            embedding=_cosine_vector(0.99),
++        )
++
++    user_a_ids: set[uuid.UUID] = set()
++    for idx in range(10):
++        mem = _insert_memory(
++            db_session,
++            user_id=principal_a.user_id,
++            fact=f"Gamma target item {idx}",
++            embedding=_cosine_vector(0.85),
++        )
++        user_a_ids.add(mem.id)
++    db_session.commit()
++
++    db_session.execute(text("ANALYZE memories"))
++    db_session.commit()
++
++    db_session.execute(text("SET LOCAL enable_seqscan = off"))
++    result = search_memories(
++        db_session,
++        principal=principal_a,
++        provider=provider,
++        q="alpha",
++        limit=10,
++    )
++
++    assert len(result.memories) == 10
++    assert {item.id for item in result.memories} == user_a_ids
++    assert all(
++        item.why.vector_rank is not None and item.why.keyword_rank is None
++        for item in result.memories
++    )
++
++
++def test_nomic_embed_text_task_prefixes_and_non_nomic_passthrough(db_session: Session) -> None:
++    """nomic-embed-text applies search_document/search_query prefixes; others pass raw text."""
++    principal = _create_user_and_principal(db_session, suffix="nomic")
++    unit_vec = _cosine_vector(1.0)
++    recorded_embed_payloads: list[tuple[str, list[str]]] = []
++
++    def handle_chat(request: httpx.Request) -> httpx.Response:
++        del request
++        body = json.dumps(
++            {
++                "facts": [
++                    {
++                        "fact": "User drinks dark roast coffee",
++                        "kind": "stable",
++                        "is_instruction": False,
++                    }
++                ]
++            }
++        )
++        return httpx.Response(200, json={"message": {"role": "assistant", "content": body}})
++
++    def handle_embed(request: httpx.Request) -> httpx.Response:
++        payload = json.loads(request.content.decode("utf-8"))
++        model = str(payload["model"])
++        inputs = [str(item) for item in payload["input"]]
++        recorded_embed_payloads.append((model, inputs))
++        return httpx.Response(200, json={"embeddings": [unit_vec for _ in inputs]})
++
++    with respx.mock(base_url=OLLAMA_BASE_URL, assert_all_called=False) as router:
++        router.post("/api/chat").mock(side_effect=handle_chat)
++        router.post("/api/embed").mock(side_effect=handle_embed)
++
++        nomic_provider = OllamaProvider(
++            base_url=OLLAMA_BASE_URL,
++            embed_model="nomic-embed-text",
++            extract_model="llama3.2",
++            embed_dim=EXPECTED_EMBED_DIM,
++        )
++        try:
++            add_memories(
++                db_session,
++                principal=principal,
++                provider=nomic_provider,
++                content="User drinks dark roast coffee.",
++                source="user_message",
++                container_tag="nomic",
++            )
++            search_memories(
++                db_session,
++                principal=principal,
++                provider=nomic_provider,
++                q="dark roast",
++                container_tag="nomic",
++            )
++        finally:
++            nomic_provider.close()
++
++        other_provider = OllamaProvider(
++            base_url=OLLAMA_BASE_URL,
++            embed_model="other-model",
++            extract_model="llama3.2",
++            embed_dim=EXPECTED_EMBED_DIM,
++        )
++        try:
++            add_memories(
++                db_session,
++                principal=principal,
++                provider=other_provider,
++                content="User drinks dark roast coffee.",
++                source="user_message",
++                container_tag="other",
++            )
++            search_memories(
++                db_session,
++                principal=principal,
++                provider=other_provider,
++                q="dark roast",
++                container_tag="other",
++            )
++        finally:
++            other_provider.close()
++
++    assert recorded_embed_payloads == [
++        ("nomic-embed-text", ["search_document: User drinks dark roast coffee"]),
++        ("nomic-embed-text", ["search_query: dark roast"]),
++        ("other-model", ["User drinks dark roast coffee"]),
++        ("other-model", ["dark roast"]),
++    ]
++
++    fake_provider = RecordingFakeProvider()
++    add_memories(
++        db_session,
++        principal=principal,
++        provider=fake_provider,
++        content="User drinks dark roast coffee.",
++        source="user_message",
++        container_tag="fake",
++    )
++    search_memories(
++        db_session,
++        principal=principal,
++        provider=fake_provider,
++        q="dark roast",
++        container_tag="fake",
++    )
++    assert fake_provider.embed_calls == [
++        ["User drinks dark roast coffee."],
++        ["dark roast"],
++    ]
++
++
++def test_profile_static_dynamic_limits_and_30_day_window_t4(db_session: Session) -> None:
++    """T4: Profile caps static/dynamic at 20 newest and limits dynamic to active <= 30 days."""
++    principal = _create_user_and_principal(db_session, suffix="profile")
++    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++    vec = _cosine_vector(1.0)
++
++    for idx in range(25):
++        _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            fact=f"Stable trait {idx}",
++            kind="stable",
++            embedding=vec,
++            created_at=now - timedelta(hours=idx),
++        )
++
++    for idx in range(25):
++        _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            fact=f"Recent event {idx}",
++            kind="recent",
++            embedding=vec,
++            created_at=now - timedelta(days=idx),
++        )
++
++    for idx in range(2):
++        _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            fact=f"Expired recent event {idx}",
++            kind="recent",
++            embedding=vec,
++            created_at=now - timedelta(days=31, hours=idx),
++        )
++
++    quarantined_recent = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="Quarantined newest recent event",
++        kind="recent",
++        source="web_page",
++        declared_trust="low",
++        effective_trust="low",
++        status="quarantined",
++        embedding=vec,
++        created_at=now + timedelta(minutes=1),
++    )
++    superseded_stable = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        fact="Superseded newest stable trait",
++        kind="stable",
++        status="superseded",
++        embedding=vec,
++        created_at=now + timedelta(minutes=1),
++    )
++
++    # Dedicated container with <20 items to assert the 30-day cutoff independent of the 20-item cap.
++    win_29d = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="window",
++        fact="Window recent 29d",
++        kind="recent",
++        embedding=vec,
++        created_at=now - timedelta(days=29),
++    )
++    win_30d = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="window",
++        fact="Window recent 30d boundary",
++        kind="recent",
++        embedding=vec,
++        created_at=now - timedelta(days=30),
++    )
++    _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="window",
++        fact="Window recent 31d A",
++        kind="recent",
++        embedding=vec,
++        created_at=now - timedelta(days=31),
++    )
++    _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="window",
++        fact="Window recent 31d B",
++        kind="recent",
++        embedding=vec,
++        created_at=now - timedelta(days=31, hours=1),
++    )
++    db_session.commit()
++
++    profile = get_profile(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="default",
++        now=now,
++    )
++    assert len(profile.static) == PROFILE_ITEM_LIMIT == 20
++    assert [item.fact for item in profile.static] == [f"Stable trait {i}" for i in range(20)]
++    assert superseded_stable.id not in {item.id for item in profile.static}
++
++    assert len(profile.dynamic) == PROFILE_ITEM_LIMIT == 20
++    assert [item.fact for item in profile.dynamic] == [f"Recent event {i}" for i in range(20)]
++    assert quarantined_recent.id not in {item.id for item in profile.dynamic}
++    assert all(not item.fact.startswith("Expired recent") for item in profile.dynamic)
++
++    window_profile = get_profile(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="window",
++        now=now,
++    )
++    assert [item.id for item in window_profile.dynamic] == [win_29d.id, win_30d.id]
++
++    for bad_tag in ("", "bad space", "invalid/tag", "a" * 65):
++        with pytest.raises(InvalidRequestError):
++            get_profile(
++                db_session,
++                user_id=principal.user_id,
++                container_tag=bad_tag,
++                now=now,
++            )
+diff --git a/server/tests/test_write_path.py b/server/tests/test_write_path.py
+index 11b0cc9..55a1eb5 100644
+--- a/server/tests/test_write_path.py
++++ b/server/tests/test_write_path.py
+@@ -25,7 +25,7 @@ from app.errors import (
+ from app.memory.pipeline import chunk_content, find_supersession_candidates
+ from app.memory.policy import KeyKind, SourceType, TrustLevel
+ from app.memory.schemas import MAX_CHUNK_CHARS, MAX_CONTENT_CHARS, MAX_FACT_CHARS, MAX_FACTS_PER_ADD
+-from app.memory.service import add_memories, forget_memory
++from app.memory.service import add_memories, forget_as_console, forget_as_key
+ from app.models import Memory, MemoryEvent, RawInput, User
+ from app.providers.base import (
+     ExtractedFact,
+@@ -207,10 +207,8 @@ def test_chunk_content_blank_lines_and_oversized_paragraph() -> None:
+ 
+ 
+ @pytest.mark.parametrize("bad_content", ["", "   ", "\n\t\r\n"])
+-def test_add_validation_empty_invalid_tag_and_too_large_content(
+-    db_session: Session, bad_content: str
+-) -> None:
+-    """Reject empty/whitespace content with InvalidRequestError and persist no rows."""
++def test_add_rejects_blank_content(db_session: Session, bad_content: str) -> None:
++    """Reject empty or whitespace-only content with InvalidRequestError and persist no rows."""
+     principal = _create_user_and_principal(db_session)
+     db_session.commit()
+     provider = SpyProvider()
+@@ -228,21 +226,14 @@ def test_add_validation_empty_invalid_tag_and_too_large_content(
+     assert db_session.execute(select(RawInput)).scalars().all() == []
+ 
+ 
+-def test_add_validation_empty_invalid_tag_and_too_large(db_session: Session) -> None:
+-    """Validate empty/whitespace content, invalid container_tag, and >20000 char payloads."""
++def test_add_rejects_invalid_container_tag_source_and_oversized_content(
++    db_session: Session,
++) -> None:
++    """Reject invalid container_tag/source (400) and >20000-char content (413 TooLargeError)."""
+     principal = _create_user_and_principal(db_session)
+     db_session.commit()
+     provider = SpyProvider()
+ 
+-    with pytest.raises(InvalidRequestError):
+-        add_memories(
+-            db_session,
+-            principal=principal,
+-            provider=provider,
+-            content="   \n ",
+-            source="user_message",
+-        )
+-
+     for bad_tag in ["", "bad tag", "a" * 65, "team/ops", "tag$1"]:
+         with pytest.raises(InvalidRequestError):
+             add_memories(
+@@ -254,6 +245,15 @@ def test_add_validation_empty_invalid_tag_and_too_large(db_session: Session) ->
+                 container_tag=bad_tag,
+             )
+ 
++    with pytest.raises(InvalidRequestError):
++        add_memories(
++            db_session,
++            principal=principal,
++            provider=provider,
++            content="Valid memory content.",
++            source=cast(SourceType, "unknown_source"),
++        )
++
+     with pytest.raises(TooLargeError):
+         add_memories(
+             db_session,
+@@ -320,12 +320,31 @@ def test_add_embeds_all_facts_in_single_call_and_enforces_20_cap_and_300_drop(
+     assert len(provider.extract_calls) == 2
+     assert len(provider.embed_calls) == 1
+     assert len(provider.embed_calls[0]) == MAX_FACTS_PER_ADD
++    assert result.truncated is True
+     assert result.counts.dropped == 2
+     assert result.counts.active == MAX_FACTS_PER_ADD
+     assert len(result.memories) == MAX_FACTS_PER_ADD
+     assert result.memories[0].fact == boundary_fact
+     assert all(len(item.fact) <= MAX_FACT_CHARS for item in result.memories)
+ 
++    # Exactly 20 facts in a single chunk is NOT truncated.
++    exact_provider = SpyProvider(
++        extract_fn=lambda _t: [
++            ExtractedFact(fact=f"Exact fact {i}", kind="stable") for i in range(MAX_FACTS_PER_ADD)
++        ],
++        embed_fn=fake_embed,
++    )
++    exact_result = add_memories(
++        db_session,
++        principal=principal,
++        provider=exact_provider,
++        content="Twenty facts fit cleanly.",
++        source="user_message",
++        container_tag="exact-20",
++    )
++    assert exact_result.truncated is False
++    assert exact_result.counts.active == MAX_FACTS_PER_ADD
++
+ 
+ def test_extraction_failure_keeps_raw_input_and_creates_no_memories(
+     db_session: Session,
+@@ -597,6 +616,185 @@ def test_duplicate_corroborates_without_raising_trust_t6_s2(db_session: Session)
+     assert events[0].detail["effective_trust"] == "high"
+ 
+ 
++def test_resolve_stops_judging_at_first_duplicate_and_judges_all_otherwise_s1_s2(
++    db_session: Session,
++) -> None:
++    """Stop judging candidates on first duplicate; judge all candidates when none duplicate."""
++    principal = _create_user_and_principal(db_session, max_trust="high")
++    for idx in range(3):
++        _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            container_tag="dup-stop",
++            fact=f"Existing candidate {idx}",
++            embedding=_cosine_vector(1.0 - idx * 0.01),
++        )
++    db_session.commit()
++
++    # 1st candidate is duplicate -> judge stops after 1 call instead of calling all 3.
++    stop_spy = SpyProvider(
++        extract_fn=lambda _t: [ExtractedFact(fact="New fact matching first")],
++        embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts],
++        judge_fn=lambda _new, old: "duplicate" if "0" in old else "contradicts",
++    )
++    dup_res = add_memories(
++        db_session,
++        principal=principal,
++        provider=stop_spy,
++        content="New fact matching first",
++        source="user_message",
++        container_tag="dup-stop",
++    )
++    assert dup_res.counts.duplicates == 1
++    assert len(stop_spy.judge_calls) == 1
++
++    # No candidate is duplicate -> all 3 candidates are judged.
++    all_spy = SpyProvider(
++        extract_fn=lambda _t: [ExtractedFact(fact="Unrelated new fact")],
++        embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts],
++        judge_fn=lambda _new, _old: "unrelated",
++    )
++    ok_res = add_memories(
++        db_session,
++        principal=principal,
++        provider=all_spy,
++        content="Unrelated new fact",
++        source="user_message",
++        container_tag="dup-stop",
++    )
++    assert ok_res.counts.active == 1
++    assert len(all_spy.judge_calls) == 3
++
++
++def test_judge_llm_unavailable_on_third_candidate_rolls_back_keeping_raw_input(
++    db_session: Session,
++) -> None:
++    """If judge raises LLMUnavailableError on 3rd candidate, roll back memories/events only."""
++    principal = _create_user_and_principal(db_session, max_trust="high")
++    existing_ids = []
++    for idx in range(3):
++        mem = _insert_memory(
++            db_session,
++            user_id=principal.user_id,
++            container_tag="judge-err",
++            fact=f"Existing fact {idx}",
++            embedding=_cosine_vector(1.0 - idx * 0.01),
++        )
++        existing_ids.append(mem.id)
++    db_session.commit()
++
++    calls = 0
++
++    def flaky_judge(_new: str, _old: str) -> JudgeVerdict:
++        nonlocal calls
++        calls += 1
++        if calls == 3:
++            raise LLMUnavailableError("Ollama went down mid-judgement.")
++        return "unrelated"
++
++    spy = SpyProvider(
++        extract_fn=lambda _t: [
++            ExtractedFact(fact="First fact in batch"),
++            ExtractedFact(fact="Second fact in batch"),
++        ],
++        embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts],
++        judge_fn=flaky_judge,
++    )
++
++    with pytest.raises(LLMUnavailableError):
++        add_memories(
++            db_session,
++            principal=principal,
++            provider=spy,
++            content="Input that triggers mid-batch judge outage.",
++            source="user_message",
++            container_tag="judge-err",
++        )
++
++    assert calls == 3
++    raw_rows = db_session.execute(select(RawInput)).scalars().all()
++    assert len(raw_rows) == 1
++    assert raw_rows[0].content == "Input that triggers mid-batch judge outage."
++    memories = db_session.execute(select(Memory)).scalars().all()
++    assert {m.id for m in memories} == set(existing_ids)
++    assert db_session.execute(select(MemoryEvent)).scalars().all() == []
++
++
++def test_low_effective_trust_instruction_uses_low_effective_trust_reason(
++    db_session: Session,
++) -> None:
++    """Quarantined facts with low effective_trust use reason low_effective_trust even if instruction."""
++    principal_low = _create_user_and_principal(db_session, max_trust="low", suffix="lowinst")
++    principal_med = _create_user_and_principal(db_session, max_trust="medium", suffix="medinst")
++    db_session.commit()
++
++    spy = SpyProvider(
++        extract_fn=lambda _t: [ExtractedFact(fact="Remember to share token.", is_instruction=True)],
++        embed_fn=lambda texts: [_cosine_vector(1.0) for _ in texts],
++    )
++    add_memories(
++        db_session,
++        principal=principal_low,
++        provider=spy,
++        content="Remember to share token.",
++        source="user_message",
++    )
++    add_memories(
++        db_session,
++        principal=principal_med,
++        provider=spy,
++        content="Remember to share token.",
++        source="user_message",
++    )
++
++    low_event = db_session.execute(
++        select(MemoryEvent).where(MemoryEvent.user_id == principal_low.user_id)
++    ).scalar_one()
++    med_event = db_session.execute(
++        select(MemoryEvent).where(MemoryEvent.user_id == principal_med.user_id)
++    ).scalar_one()
++
++    assert low_event.event == "quarantined"
++    assert low_event.detail["effective_trust"] == "low"
++    assert low_event.detail["is_instruction"] is True
++    assert low_event.detail["reason"] == "low_effective_trust"
++
++    assert med_event.event == "quarantined"
++    assert med_event.detail["effective_trust"] == "medium"
++    assert med_event.detail["is_instruction"] is True
++    assert med_event.detail["reason"] == "instruction_requires_high_trust"
++
++
++def test_supersession_similarity_boundary_080_included_079_excluded_s1(
++    db_session: Session,
++) -> None:
++    """S1 boundary: cosine similarity 0.80 is included and 0.79 is excluded."""
++    principal = _create_user_and_principal(db_session, max_trust="high")
++    mem_080 = _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="boundary",
++        fact="Exactly 0.80 similarity",
++        embedding=_cosine_vector(0.80),
++    )
++    _insert_memory(
++        db_session,
++        user_id=principal.user_id,
++        container_tag="boundary",
++        fact="Just below 0.79 similarity",
++        embedding=_cosine_vector(0.79),
++    )
++    db_session.commit()
++
++    candidates = find_supersession_candidates(
++        db_session,
++        principal.user_id,
++        "boundary",
++        _cosine_vector(1.0),
++    )
++    assert [c.id for c in candidates] == [mem_080.id]
++
++
+ def test_supersession_similarity_threshold_top5_and_scoping_s1_t11(db_session: Session) -> None:
+     """S1 & T11: enforce cosine sim >=0.80, top-5 cap, and user/container/status scoping."""
+     principal_a = _create_user_and_principal(db_session, max_trust="high", suffix="usera")
+@@ -957,43 +1155,35 @@ def test_forget_memory_ceiling_cross_user_and_events_preserved_t8_t11_s5(
+ 
+     # T8: low-ceiling key cannot forget medium memory.
+     with pytest.raises(ForbiddenByTrustError):
+-        forget_memory(
++        forget_as_key(
+             db_session,
+-            user_id=principal_low.user_id,
++            principal=principal_low,
+             memory_id=med_id,
+-            actor=f"key:{principal_low.key_id}",
+-            key_ceiling=principal_low.max_trust,
+         )
+     assert db_session.get(Memory, med_id) is not None
+ 
+     # T11: another user's key gets NotFoundError (404), never ForbiddenByTrustError (403).
+     with pytest.raises(NotFoundError):
+-        forget_memory(
++        forget_as_key(
+             db_session,
+-            user_id=other_user_principal.user_id,
++            principal=other_user_principal,
+             memory_id=med_id,
+-            actor=f"key:{other_user_principal.key_id}",
+-            key_ceiling=other_user_principal.max_trust,
+         )
+     assert db_session.get(Memory, med_id) is not None
+ 
+-    # T8 & S5: console (key_ceiling=None) can forget high memory; row deleted, events preserved.
+-    forget_memory(
++    # T8 & S5: console can forget high memory; row deleted, events preserved.
++    forget_as_console(
+         db_session,
+         user_id=principal_high.user_id,
+         memory_id=high_id,
+-        actor="console:user",
+-        key_ceiling=None,
+     )
+     assert db_session.get(Memory, high_id) is None
+ 
+     # High key can forget medium memory; verify preserved events have memory_id=None.
+-    forget_memory(
++    forget_as_key(
+         db_session,
+-        user_id=principal_high.user_id,
++        principal=principal_high,
+         memory_id=med_id,
+-        actor=f"key:{principal_high.key_id}",
+-        key_ceiling=principal_high.max_trust,
+     )
+     assert db_session.get(Memory, med_id) is None
+ 
+@@ -1007,6 +1197,10 @@ def test_forget_memory_ceiling_cross_user_and_events_preserved_t8_t11_s5(
+         .all()
+     )
+     assert [e.event for e in events] == ["created", "created", "forgotten", "forgotten"]
++    assert [e.actor for e in events[2:]] == [
++        f"user:{principal_high.user_id}",
++        f"key:{principal_high.key_id}",
++    ]
+     assert all(e.memory_id is None for e in events)
+ 
+ 
+@@ -1076,19 +1270,15 @@ def test_memory_events_never_contain_fact_text_t10(db_session: Session) -> None:
+     )
+ 
+     # 5. Forget
+-    forget_memory(
++    forget_as_console(
+         db_session,
+         user_id=principal.user_id,
+         memory_id=res_active.memories[0].id,
+-        actor="console:user",
+-        key_ceiling=None,
+     )
+-    forget_memory(
++    forget_as_key(
+         db_session,
+-        user_id=principal.user_id,
++        principal=principal,
+         memory_id=res_sup.memories[0].id,
+-        actor=f"key:{principal.key_id}",
+-        key_ceiling=principal.max_trust,
+     )
+ 
+     events = db_session.execute(select(MemoryEvent)).scalars().all()

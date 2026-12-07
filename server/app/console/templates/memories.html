@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-stack">
+  <div class="card">
+    <div class="section-head">
+      <h2>Filter Memories</h2>
+      <span class="muted">Showing {{ memories | length }} item(s) in <code>{{ selected_status }}</code></span>
+    </div>
+    <form method="get" action="/memories">
+      <div class="table-wrap">
+        <table class="create-key-table">
+          <tbody>
+            <tr>
+              <th><label for="mem-status">Status</label></th>
+              <td class="field-control">
+                <div class="select-wrap">
+                  <select id="mem-status" name="status">
+                    {% for st in statuses %}
+                    <option value="{{ st }}"{% if st == selected_status %} selected{% endif %}>{{ st }}</option>
+                    {% endfor %}
+                  </select>
+                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                </div>
+              </td>
+              <td class="field-help muted">Lifecycle state: active, quarantined, superseded, or rejected.</td>
+            </tr>
+            <tr>
+              <th><label for="mem-container">Container</label></th>
+              <td class="field-control">
+                <input id="mem-container" type="text" name="container_tag" value="{{ selected_container }}" placeholder="all">
+              </td>
+              <td class="field-help muted">Scope results to a single container tag, or leave blank for all.</td>
+            </tr>
+            <tr>
+              <th>Action</th>
+              <td class="field-control" colspan="2">
+                <button type="submit" class="primary">Filter</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </form>
+  </div>
+
+  <div class="card fill-card">
+    <h2>Stored Memories</h2>
+    {% if memories %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Fact</th>
+            <th>Kind / Attribute</th>
+            <th>Source / Client</th>
+            <th>Trust</th>
+            <th>Status</th>
+            <th>Corroborations</th>
+            <th>Created</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mem in memories %}
+          <tr>
+            <td class="fact-cell">
+              <div>{{ mem.fact }}</div>
+              {% set prior = history_by_memory_id.get(mem.id, []) %}
+              {% if prior %}
+              <div class="muted">
+                {% for old in prior %}
+                <div>Replaced ({{ old.superseded_at.strftime("%Y-%m-%d") }}): {{ old.fact }}</div>
+                {% endfor %}
+              </div>
+              {% endif %}
+            </td>
+            <td>
+              <span class="badge">{{ mem.kind }}</span>
+              <span class="badge">{{ mem.attribute }}</span>
+            </td>
+            <td>
+              <span class="badge">{{ mem.source }}</span>
+              <span class="badge">{{ mem.client_source }}</span>
+            </td>
+            <td><span class="badge">{{ mem.trust }}</span></td>
+            <td>
+              <span class="badge">{{ mem.status }}</span>
+              {% if mem.unverified %}<span class="badge">UNVERIFIED</span>{% endif %}
+              {% if mem.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
+              {% if mem.sensitive %}<span class="badge">sensitive</span>{% endif %}
+            </td>
+            <td class="nowrap">{{ mem.corroboration_count }}</td>
+            <td class="nowrap muted">{{ mem.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
+            <td class="actions-cell">
+              {% if mem.status == "superseded" %}
+              <form class="inline-form" method="post" action="/memories/{{ mem.id }}/restore">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="primary">Restore</button>
+              </form>
+              {% endif %}
+              <form class="inline-form" method="post" action="/memories/{{ mem.id }}/forget" data-confirm-title="Forget memory" data-confirm="Do you really want to forget this memory? This permanently deletes it.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="danger">Forget</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if next_page_url %}
+    <p class="action-links">
+      <a href="{{ next_page_url }}">Next page &rarr;</a>
+    </p>
+    {% endif %}
+    {% else %}
+    <p class="muted">No memories found for the selected filter.</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
