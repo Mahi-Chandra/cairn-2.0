@@ -1,9 +1,12 @@
 """FastAPI application entrypoint, middleware, REST v1 routes, worker, and MCP mount."""
 
 import logging
+import signal
+import threading
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from types import FrameType
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
@@ -74,6 +77,34 @@ class RequestLoggingMiddleware:
             )
 
 
+@contextmanager
+def _sigterm_worker_stop(
+    worker: BackgroundIngestWorker | None,
+    *,
+    grace_seconds: float,
+) -> Iterator[None]:
+    """Stop the background worker immediately on main-thread SIGTERM, then chain handler."""
+    if worker is None or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    previous_handler = signal.getsignal(signal.SIGTERM)
+
+    def _handle_sigterm(signum: int, frame: FrameType | None) -> None:
+        worker.stop(timeout=grace_seconds)
+        if callable(previous_handler):
+            previous_handler(signum, frame)
+        elif previous_handler == signal.SIG_DFL:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.raise_signal(signum)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Validate startup settings, Postgres extensions/schema, provider, worker, and MCP."""
@@ -90,16 +121,24 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             provider=provider,
             daily_cap=settings.EXTRACTION_DAILY_CAP_PER_KEY,
             poll_seconds=settings.INGEST_WORKER_POLL_SECONDS,
+            heartbeat_seconds=settings.INGEST_HEARTBEAT_SECONDS,
+            stale_lock_seconds=settings.INGEST_STALE_LOCK_SECONDS,
+            reaper_interval_seconds=settings.INGEST_REAPER_INTERVAL_SECONDS,
+            shutdown_grace_seconds=settings.INGEST_SHUTDOWN_GRACE_SECONDS,
         )
         worker.start()
 
     mcp_server: MCPServer[object] = application.state.mcp_server
     try:
-        async with mcp_server.session_manager.run():
-            yield
+        with _sigterm_worker_stop(
+            worker,
+            grace_seconds=settings.INGEST_SHUTDOWN_GRACE_SECONDS,
+        ):
+            async with mcp_server.session_manager.run():
+                yield
     finally:
         if worker is not None:
-            worker.stop()
+            worker.stop(timeout=settings.INGEST_SHUTDOWN_GRACE_SECONDS)
         close_cached_provider()
         reset_rate_limiter()
 

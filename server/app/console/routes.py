@@ -665,6 +665,22 @@ def purge_expired_raw_inputs_route(
     return RedirectResponse(url="/raw-inputs", status_code=303)
 
 
+@router.post("/raw-inputs/{raw_input_id}/requeue", response_model=None)
+def requeue_raw_input_console_route(
+    raw_input_id: uuid.UUID,
+    request: Request,
+    csrf_token: str = Form(default=""),
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Requeue one user-owned raw_inputs row from the console (CSRF + Rule T7 + Rule T11)."""
+    verify_csrf_token(request, csrf_token)
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    service.requeue_console_raw_input(db, user_id=user.id, raw_input_id=raw_input_id)
+    return RedirectResponse(url="/raw-inputs", status_code=303)
+
+
 @router.post("/raw-inputs/{raw_input_id}/delete", response_model=None)
 def delete_raw_input_console_route(
     raw_input_id: uuid.UUID,

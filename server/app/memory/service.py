@@ -1047,6 +1047,10 @@ class RawInputView:
     char_count: int
     memory_count: int
     created_at: datetime
+    status: str
+    attempts: int
+    locked_at: datetime | None
+    last_error: str | None
 
 
 @dataclass(frozen=True)
@@ -1115,9 +1119,58 @@ def list_console_raw_inputs(
                 char_count=len(row.content),
                 memory_count=ref_counts.get(row.id, 0),
                 created_at=row.created_at,
+                status=row.status,
+                attempts=row.attempts,
+                locked_at=row.locked_at,
+                last_error=row.last_error,
             )
         )
     return RawInputPage(items=views, next_cursor=next_cursor, retention_days=retention_days)
+
+
+def requeue_console_raw_input(
+    db: Session,
+    *,
+    user_id: uuid.UUID,
+    raw_input_id: uuid.UUID,
+    now: datetime | None = None,
+) -> RawInput:
+    """Reset a user-owned raw_inputs row to pending for worker reprocessing (T10, T11)."""
+    raw_row = db.execute(
+        select(RawInput).where(RawInput.id == raw_input_id, RawInput.user_id == user_id)
+    ).scalar_one_or_none()
+    if raw_row is None:
+        raise NotFoundError("Raw input not found.")
+
+    current_time = now if now is not None else datetime.now(UTC)
+    previous_status = raw_row.status
+    previous_attempts = raw_row.attempts
+
+    raw_row.status = "pending"
+    raw_row.locked_at = None
+    raw_row.locked_by = None
+    raw_row.next_attempt_at = current_time
+    raw_row.last_error = None
+    if previous_status == "failed":
+        raw_row.attempts = 0
+
+    db.add(
+        MemoryEvent(
+            user_id=user_id,
+            memory_id=None,
+            event="requeued",
+            actor=f"user:{user_id}",
+            detail={
+                "raw_input_id": str(raw_row.id),
+                "previous_status": previous_status,
+                "previous_attempts": previous_attempts,
+                "source": "console",
+            },
+        )
+    )
+    db.commit()
+    db.refresh(raw_row)
+    return raw_row
 
 
 def delete_console_raw_input(

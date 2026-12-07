@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     MAX_QUARANTINED_PER_KEY: int = Field(default=100, ge=1)
     ENABLE_INGEST_WORKER: bool = True
     INGEST_WORKER_POLL_SECONDS: float = Field(default=1.0, gt=0.0)
+    INGEST_HEARTBEAT_SECONDS: float = Field(default=30.0, gt=0.0)
+    INGEST_STALE_LOCK_SECONDS: int = Field(default=300, ge=1)
+    INGEST_REAPER_INTERVAL_SECONDS: float = Field(default=60.0, gt=0.0)
+    INGEST_SHUTDOWN_GRACE_SECONDS: float = Field(default=2.0, gt=0.0)
 
     @field_validator("DATABASE_URL")
     @classmethod
