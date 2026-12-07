@@ -62,6 +62,10 @@ SUPERSESSION_CANDIDATE_LIMIT = 5
 _BLANK_LINE_SPLIT_RE = re.compile(r"\r?\n\s*\r?\n")
 
 
+class JobLockLostError(RuntimeError):
+    """Raised when a worker loses ownership of a RawInput lock before committing."""
+
+
 def _pack_units(units: list[str], separator: str, max_chunk_chars: int) -> list[str]:
     """Greedily join non-empty units with separator without exceeding max_chunk_chars."""
     packed: list[str] = []
@@ -854,6 +858,7 @@ def process_raw_input_extraction(
     provider: LLMProvider,
     key_kind: KeyKind,
     key_max_trust: TrustLevel,
+    expected_worker_id: str | None = None,
 ) -> AddMemoryResult:
     """Run extraction, evidence gating, embeddings, and T1-T6/S1-S3 for a persisted RawInput."""
     source = cast(SourceType, raw_input.declared_source)
@@ -894,6 +899,14 @@ def process_raw_input_extraction(
         db.execute(text("SET LOCAL lock_timeout = '5s'"))
         db.execute(text("SET LOCAL idle_in_transaction_session_timeout = '60s'"))
         acquire_container_lock(db, raw_input.user_id, raw_input.container_tag)
+        if expected_worker_id is not None:
+            lock_row = db.execute(
+                select(RawInput.status, RawInput.locked_by)
+                .where(RawInput.id == raw_input.id)
+                .with_for_update()
+            ).one_or_none()
+            if lock_row is None or lock_row[0] != "processing" or lock_row[1] != expected_worker_id:
+                raise JobLockLostError("RawInput worker lock lost before persisting memories.")
 
         for (fact_item, tainted_by_chunk), embedding in zip(kept_facts, embeddings, strict=True):
             is_instruction = is_instruction_like(
@@ -1087,11 +1100,27 @@ def schedule_raw_input_retry(
 ) -> str:
     """Record sanitized error class name and either schedule retry or mark failed (6.4, T10)."""
     current_time = now if now is not None else datetime.now(UTC)
+    sanitized_error = error_name[:64]
     raw_input.attempts += 1
-    raw_input.last_error = error_name[:64]
+    raw_input.last_error = sanitized_error
+    raw_input.locked_at = None
+    raw_input.locked_by = None
     if raw_input.attempts >= max_attempts:
         raw_input.status = "failed"
         raw_input.next_attempt_at = None
+        db.add(
+            MemoryEvent(
+                user_id=raw_input.user_id,
+                memory_id=None,
+                event="job_failed",
+                actor="system:worker",
+                detail={
+                    "raw_input_id": str(raw_input.id),
+                    "attempts": raw_input.attempts,
+                    "error": sanitized_error,
+                },
+            )
+        )
     else:
         raw_input.status = "pending"
         raw_input.next_attempt_at = current_time + timedelta(

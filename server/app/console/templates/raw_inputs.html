@@ -38,6 +38,9 @@
             <th>Preview</th>
             <th>Container</th>
             <th>Source</th>
+            <th>Status</th>
+            <th>Attempts</th>
+            <th>Locked at</th>
             <th>Length</th>
             <th>Memories</th>
             <th>Created</th>
@@ -50,10 +53,24 @@
             <td class="fact-cell">{{ item.content_preview }}</td>
             <td><code>{{ item.container_tag }}</code></td>
             <td><span class="badge">{{ item.declared_source }}</span></td>
+            <td>
+              <span class="badge">{{ item.status }}</span>
+              {% if item.last_error %}
+              <div class="muted">{{ item.last_error }}</div>
+              {% endif %}
+            </td>
+            <td class="nowrap">{{ item.attempts }}</td>
+            <td class="nowrap muted">{% if item.locked_at %}{{ item.locked_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
             <td class="nowrap">{{ item.char_count }} chars</td>
             <td class="nowrap">{{ item.memory_count }} mem(s)</td>
             <td class="nowrap muted">{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
             <td class="actions-cell">
+              {% if item.status in ("processing", "failed", "pending_extraction") %}
+              <form class="inline-form" method="post" action="/raw-inputs/{{ item.id }}/requeue">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Requeue</button>
+              </form>
+              {% endif %}
               <form class="inline-form" method="post" action="/raw-inputs/{{ item.id }}/delete" data-confirm-title="Delete raw input" data-confirm="Do you really want to delete this raw input?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="danger">Delete raw input</button>

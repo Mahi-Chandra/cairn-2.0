@@ -50,6 +50,8 @@ MEMORY_EVENT_TYPES = (
     "approved",
     "rejected",
     "forgotten",
+    "requeued",
+    "job_failed",
 )
 
 
@@ -150,6 +152,7 @@ class RawInput(Base):
             postgresql_where=text("key_id IS NOT NULL AND source_key IS NOT NULL"),
         ),
         Index("ix_raw_inputs_queue", "status", "next_attempt_at"),
+        Index("ix_raw_inputs_status_locked_at", "status", "locked_at"),
         Index("ix_raw_inputs_key_created", "key_id", "created_at"),
     )
 
@@ -199,6 +202,8 @@ class RawInput(Base):
         nullable=True,
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     processed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
