@@ -51,35 +51,13 @@ Trust levels order: `low < medium < high`.
 
 ### Commits
 
-- Personal-repo workflow (`Mahi-Chandra/cairn-2.0`): develop on branch `app-build` with one commit per sub-agent task, then one step commit.
-- After each step is verified, merge `app-build` into `main` with `--no-ff` and create an annotated `step-NN` tag (e.g., `step-00`, `step-01`).
-- Message format: `step N / sub-agent X: short summary`. Step commit: `step N complete: short summary`.
+- Personal-repo workflow (`Mahi-Chandra/cairn-2.0`): develop on branch `app-build`, squashing sub-agent work into one commit per step (`step-NN: <imperative summary>`). Never push to the archived hackathon repo (`Mahi-Chandra/cairn`).
+- After each step is verified, merge `app-build` into `main` with `--no-ff` and create an annotated `step-NN` tag (e.g., `step-00`, `step-01`), then push `main --follow-tags` and switch back to `app-build`.
 - Never commit `.env`, keys, database dumps or model files.
 
 ### Step report
 
-At the end of each step, write `reports/step-N.md` and append a short entry to `BUILD_LOG.md`. The report has these sections:
-
-1. **Summary.** What was built, in a few sentences.
-2. **Files.** Created and changed, per sub-agent.
-3. **Libraries checked.** Name, installed version, what was verified in its docs or source.
-4. **Decisions.** Each entry also added to `DECISIONS.md` with reason.
-5. **Differences from the plan.** Any place the library disagreed with this file.
-6. **Commands run and results.** `ruff check`, `ruff format --check`, `mypy`, `pytest` with pass counts.
-7. **Rules covered.** Which of T1 to T11 and S1 to S5 are now tested, by test name.
-8. **Open questions.** Anything the user or reviewer should decide.
-9. **Next step.** Name only. Then print: `Step N complete. Type continue to start Step N+1.` and stop.
-
-### Cross-check bundle
-
-The user uploads each step's output to a second reviewer. So at the end of every step, also write:
-
-- `reports/step-N.diff`: the output of `git diff <previous step commit>..HEAD` for this step, with secrets excluded.
-- `reports/step-N-files.md`: the full text of every file created or changed in this step that is under 300 lines, each under a heading with its path. For longer files, include the path, line count and the parts that matter (function signatures and the code implementing any Part 5 rule).
-
-Keep these two files plus `reports/step-N.md` together, so the user can upload all three at once.
-
-If a gate fails, do not write "done". Report the failure and what you tried.
+At the end of each step, write `reports/steps/step-NN-<slug>.md` (with Summary, Files changed, Design decisions, Verification evidence, Gate result, Open issues / follow-ups, Next step readiness) and append a one-line row to `reports/steps/INDEX.md`.
 
 ---
 
@@ -100,7 +78,8 @@ If a gate fails, do not write "done". Report the failure and what you tried.
 
 ## Part 16: Never do this
 
-- Never commit directly to `main` or push unmerged work to `main` (only merge verified `app-build` steps via `--no-ff` with `step-NN` annotated tags), and never force-push or rewrite history.
+- Never commit directly to `main` or push unmerged work to `main` (only merge verified `app-build` steps via `--no-ff` with `step-NN` annotated tags), never push to `Mahi-Chandra/cairn`, and never force-push or rewrite history.
+- Never change Render settings, environment variables, or deploys yourself. Read-only checks (`GET /healthz`, reading user-provided logs) are allowed; whenever a gate needs a redeploy, restart, or production DB migration, stop and ask the user with the exact action and what to verify afterwards.
 - Never print, log, store in events, or commit fact text, API keys, session secrets or Google secrets.
 - Never log the `Authorization` header.
 - Never add an endpoint, tool or code path by which an API key can approve or reject a memory.
