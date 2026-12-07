@@ -36,15 +36,15 @@
 - **Single-source CI invocation (`make check` in `.github/workflows/ci.yml`)**:
   - *Trade-off*: Ties CI workflow execution to `make` and `server/uv.lock` on `ubuntu-latest`.
   - *Why chosen*: Ensures local `make check` and CI execute the exact same database migration, `pytest`, `uv lock --check`, `ruff`, and `mypy` gates.
-- **Keep Render service `srv-dc5rs5l6e07s73bt60hg` pointed at `Mahi-Chandra/cairn` during Step 0**:
-  - *Trade-off*: Pushes to `Mahi-Chandra/cairn-2.0` will not auto-deploy to Render until the user repoints the service.
-  - *Why chosen*: Preserves the live production service untouched while Step 0 repo hygiene and CI are established.
+- **Keep Render service `srv-dc5rs5l6e07s73bt60hg` pointed at `Mahi-Chandra/cairn-2.0`**:
+  - *Trade-off*: Production runs on `cairn-2.0` (`app-build` auto-deploy) and any Render setting/deploy changes are gated by explicit user action.
+  - *Why chosen*: Preserves explicit human control over production Render settings, environment variables, and manual deploys/migrations.
 
 ## 4. Verification evidence
 
 - **Repository size & `.gitignore` checks**:
   - Hackathon repo before migration (`git count-objects -vH` on `Mahi-Chandra/cairn` @ `8d5af1f`): `in-pack: 620`, `size-pack: 40.05 MiB`.
-  - Clean `cairn-2.0` working tree after removing `console-bg.mp4`: `6,440,014` bytes (`6.14 MiB`) across `142` tracked files (unreachable hackathon pack pruned with `git gc --prune=now` on push).
+  - Clean `cairn-2.0` working tree after removing `console-bg.mp4`: `6,440,014` bytes (`6.14 MiB`) across `142` tracked files; after pruning unreachable hackathon objects (`git gc --prune=now`), `git count-objects -vH` reports `in-pack: 172`, `size-pack: 3.11 MiB`.
   - `.gitignore` verified via `git check-ignore -v` for `.coverage`, `*.zip`, `conversations.json`, `*export*.json`, `exports/`, and `pgdata/`.
 - **Clean-slate local test & quality suite (`make db-down; time make check`)**:
   - Exit status: `0` (`real 0m33.776s`).
@@ -57,31 +57,31 @@
   - `mypy`: `Success: no issues found in 61 source files`.
 - **Live Render deployment**:
   - `curl -i -sS https://cairn-814t.onrender.com/healthz` -> `HTTP/2 200`, `{"status":"ok","llm":"anthropic","embeddings":"voyage"}`.
-  - Active deploy: `dep-dc7b2a95efls73fqmmu0` (`8d5af1fa093bc07501ae454deeac9dc08a1ca15d`, `Live`).
+  - Active deploy on `Mahi-Chandra/cairn-2.0`: `dep-dcb470l3rvls73ablfl0` (`fac494a7966a1860d33536999add157a1d15455a`, `Live`).
   - User confirmed Render DB password and `SESSION_SECRET` were rotated on `2026-12-01`.
 - **GitHub Actions CI**:
-  - `.github/workflows/ci.yml` created (`push` / `pull_request` on `main` and `app-build`); remote CI execution and run URL will be verified at push time.
+  - `app-build` (`step-00` commit `fac494a`): **`completed / success`** — `https://github.com/Mahi-Chandra/cairn-2.0/actions/runs/47753330013`
+  - `main` (`step-00` tag): **`completed / success`** — `https://github.com/Mahi-Chandra/cairn-2.0/actions/runs/47753537033`
 
 ## 5. Gate result
 
 | Gate Item | Status |
 |---|---|
 | Clean orphan repo transfer to `Mahi-Chandra/cairn-2.0` (`app-build` -> `main`, `AGENTS.md` reconciled) | **PASS** |
-| Binary bloat removed (`console-bg.mp4` deleted, `<video>` tag removed; `6.14 MiB` across `142` tracked files) | **PASS** |
+| Binary bloat removed (`console-bg.mp4` deleted, `<video>` tag removed; `6.14 MiB` working tree, `size-pack: 3.11 MiB` vs `40.05 MiB`) | **PASS** |
 | `.gitignore` covers `.coverage`, `*.zip`, `conversations.json`, `*export*.json`, `exports/`, `pgdata/` (`git check-ignore -v`) | **PASS** |
 | Reproducible containerized test DB & `Makefile` (`make db-down; time make check` exit `0`, `260 passed in 24.47s`) | **PASS** |
 | Lockfile, lint, format, and type-check gates (`uv lock --check`, `ruff check`, `ruff format --check`, `mypy`) | **PASS** |
-| Live Render `/healthz` (`HTTP/2 200`, `dep-dc7b2a95efls73fqmmu0`) and `2026-12-01` secret rotation confirmed | **PASS** |
-| GitHub Actions CI run green on `Mahi-Chandra/cairn-2.0` (`.github/workflows/ci.yml`) & `git gc --prune=now` on push | **PENDING_PUSH** |
+| Live Render `/healthz` (`HTTP/2 200`, `dep-dcb470l3rvls73ablfl0` on `Mahi-Chandra/cairn-2.0`) and `2026-12-01` secret rotation confirmed | **PASS** |
+| GitHub Actions CI run green on `Mahi-Chandra/cairn-2.0` (`app-build` & `main` runs both `success`) | **PASS** |
 
 ## 6. Open issues / follow-ups
 
-- **Step 1**: Stale `processing` worker job recovery on crash / Render idle shutdown; optional repoint of Render service `srv-dc5rs5l6e07s73bt60hg` from `Mahi-Chandra/cairn` to `Mahi-Chandra/cairn-2.0` when ready to auto-deploy new steps.
-- **Step 2**: `HEAD /` returning `405`, Render `healthCheckPath: /healthz`, MCP OAuth discovery `404`s, and per-IP rate limiting (plus Render repo repoint if not done in Step 1).
+- **Step 1**: Stale `processing` worker job recovery on crash / Render idle shutdown.
+- **Step 2**: `HEAD /` returning `405`, Render `healthCheckPath: /healthz`, MCP OAuth discovery `404`s, and per-IP rate limiting.
 - **Step 3**: Live Anthropic + Voyage replay eval, `S1_SIMILARITY_THRESHOLD` calibration, and `docs/ARCHITECTURE.md` rewrite.
 - **Step 7 (or post-UI polish)**: Re-adding compressed background video during UI polish.
 
 ## 7. Next step readiness
 
-- None blocking in repo.
-- Optional before Step 1: confirm whether Render service `srv-dc5rs5l6e07s73bt60hg` should be repointed from `Mahi-Chandra/cairn` to `Mahi-Chandra/cairn-2.0` before the Step 1 live worker recovery check.
+- Ready to start **Step 1 — Ingest worker reliability** cleanly (Render is already deployed from `Mahi-Chandra/cairn-2.0`). Note that Step 1's live mid-flight redeploy check on Render will require user confirmation/action per the Render rule.
