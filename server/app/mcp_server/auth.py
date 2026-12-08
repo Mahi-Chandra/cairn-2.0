@@ -5,11 +5,21 @@ from contextlib import contextmanager
 
 import anyio
 from sqlalchemy.orm import Session
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.auth.keys import UNIFORM_UNAUTHORIZED_MESSAGE, Principal, authenticate_api_key
-from app.auth.rate_limit import check_key_rate_limit
+from app.auth.keys import (
+    UNIFORM_UNAUTHORIZED_MESSAGE,
+    Principal,
+    authenticate_api_key,
+    extract_bearer_token,
+)
+from app.auth.rate_limit import (
+    asgi_headers_to_dict,
+    check_ip_rate_limit,
+    check_key_rate_limit,
+    extract_peer_host,
+    resolve_client_ip,
+)
 from app.db import get_session_factory
 from app.errors import RateLimitedError, UnauthorizedError, error_response
 
@@ -48,19 +58,6 @@ def authenticate_mcp_headers(headers: Mapping[str, str] | None) -> Principal:
         return principal
 
 
-def _asgi_headers_to_dict(scope: Scope) -> dict[str, str]:
-    """Decode raw ASGI header pairs into a lowercase-keyed dictionary."""
-    headers: dict[str, str] = {}
-    for raw_name, raw_value in scope.get("headers", ()):
-        name = raw_name.decode("latin-1").lower()
-        value = raw_value.decode("latin-1")
-        if name in headers:
-            headers[name] = f"{headers[name]}, {value}"
-        else:
-            headers[name] = value
-    return headers
-
-
 class MCPBearerAuthMiddleware:
     """ASGI middleware enforcing Bearer API key auth before requests reach MCP."""
 
@@ -69,25 +66,28 @@ class MCPBearerAuthMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Authenticate HTTP requests via Bearer API key or return a uniform 401 JSON error."""
+        """Authenticate HTTP requests via Bearer API key or return a uniform 401/429 JSON error."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        headers_dict = _asgi_headers_to_dict(scope)
+        headers_dict = asgi_headers_to_dict(scope)
+        client_ip = resolve_client_ip(headers_dict, extract_peer_host(scope))
+        auth_header = resolve_authorization_header(headers_dict)
+
         try:
+            # Reject missing or non-prefixed Bearer headers before touching Postgres,
+            # while still counting them against the per-IP flood bucket.
+            extract_bearer_token(auth_header)
             principal = await anyio.to_thread.run_sync(authenticate_mcp_headers, headers_dict)
         except UnauthorizedError:
-            response = JSONResponse(
-                status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
-                content={
-                    "error": {
-                        "code": "unauthorized",
-                        "message": UNIFORM_UNAUTHORIZED_MESSAGE,
-                    }
-                },
-            )
+            try:
+                check_ip_rate_limit(client_ip)
+            except RateLimitedError as exc:
+                response = error_response(429, exc.code, exc.message)
+                await response(scope, receive, send)
+                return
+            response = error_response(401, "unauthorized", UNIFORM_UNAUTHORIZED_MESSAGE)
             await response(scope, receive, send)
             return
         except RateLimitedError as exc:

@@ -4,10 +4,13 @@
 
 ```
 HTTP / ASGI Request
-  ├── RequestLoggingMiddleware (metadata only; no body/query/Authorization)
+  ├── RequestLoggingMiddleware (metadata only; no body/query/Authorization; probe 404s at DEBUG)
+  ├── IPRateLimitMiddleware (IP_RATE_LIMIT_PER_MIN=30 on public/unauth routes; TRUSTED_PROXY_CIDRS)
   ├── RequestBodyLimitMiddleware (256 KB shared body limit across /v1/* and /mcp)
   ├── Starlette SessionMiddleware (cairn_session, 12h HttpOnly/SameSite=lax/prod Secure)
   │
+  ├── /healthz & HEAD /             (DB/pgvector/pending-jobs/worker-heartbeat health; 200 OK on HEAD /)
+  ├── /.well-known/oauth-protected-resource* (deliberate 404 oauth_not_supported for static Bearer /mcp)
   ├── /v1/*  ── app/api/v1.py       (thin REST handlers; Bearer auth + rate limit in deps.py)
   ├── /mcp   ── app/mcp_server/     (mcp==2.3.0 stateless JSON Streamable HTTP + Bearer middleware)
   └── Console── app/console/        (Google OIDC + Jinja2 autoescaped HTML + CSRF + strict CSP)
@@ -24,6 +27,12 @@ PostgreSQL 16 + pgvector    app/providers/
   (sync SQLAlchemy ORM)       ├── ollama.py (/api/embed, /api/chat)
                               └── fake.py   (offline test double)
 ```
+
+## Edge Hardening, Health & Probes
+
+- **Per-IP rate limiting (`IPRateLimitMiddleware`):** Enforces `IP_RATE_LIMIT_PER_MIN` (`30` default) per client IP per minute on `/healthz`, `/login`, `/auth/google/*`, `/.well-known/*`, and unauthenticated or unauthorized `POST /mcp` requests while preserving the `60/min` DB-backed per-key bucket (`RATE_LIMIT_REQUESTS_PER_MINUTE`) for authenticated callers. `X-Forwarded-For` is honored only when the immediate peer IP falls within `TRUSTED_PROXY_CIDRS`.
+- **Health & readiness (`GET /healthz`, `HEAD /`):** `GET /healthz` checks DB reachability, `pgvector` version, pending `raw_inputs` job count, active provider names, and `BackgroundIngestWorker` heartbeat age; `HEAD /` returns an empty `200 OK` so Render default probes do not log `405`.
+- **OAuth discovery probes (`/.well-known/oauth-protected-resource*`):** `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` deliberately return `404` (`oauth_not_supported`) because `/mcp` uses static console-minted Bearer keys with no OAuth 2.0 Authorization Server, and `RequestLoggingMiddleware` suppresses those probe `404` logs to `DEBUG`.
 
 ## Write Path (`add_memories` -> `ingest_memories`)
 

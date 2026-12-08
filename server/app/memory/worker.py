@@ -459,6 +459,7 @@ class BackgroundIngestWorker:
         self._thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         self._active_job_id: uuid.UUID | None = None
+        self._last_heartbeat_at: datetime | None = None
 
     @property
     def worker_id(self) -> str:
@@ -471,15 +472,28 @@ class BackgroundIngestWorker:
         with self._state_lock:
             return self._active_job_id
 
+    def last_heartbeat_age_seconds(self, *, now: datetime | None = None) -> float | None:
+        """Return seconds elapsed since the last worker loop heartbeat, or None if not active."""
+        with self._state_lock:
+            if self._last_heartbeat_at is None:
+                return None
+            current_time = now if now is not None else datetime.now(UTC)
+            return max(0.0, round((current_time - self._last_heartbeat_at).total_seconds(), 3))
+
     def _set_active_job_id(self, job_id: uuid.UUID | None) -> None:
         with self._state_lock:
             self._active_job_id = job_id
+
+    def _record_heartbeat(self) -> None:
+        with self._state_lock:
+            self._last_heartbeat_at = datetime.now(UTC)
 
     def start(self) -> None:
         """Start the background worker thread."""
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop_event.clear()
+        self._record_heartbeat()
         self._thread = threading.Thread(
             target=self._run_loop, name="cairn-ingest-worker", daemon=True
         )
@@ -492,6 +506,8 @@ class BackgroundIngestWorker:
         thread = self._thread
         if thread is not None and thread.is_alive() and threading.current_thread() is not thread:
             thread.join(timeout=resolved_timeout)
+        with self._state_lock:
+            self._last_heartbeat_at = None
         self._release_stranded_jobs()
 
     def _release_stranded_jobs(self) -> None:
@@ -536,6 +552,7 @@ class BackgroundIngestWorker:
         last_reaper_at = time.monotonic()
 
         while not self._stop_event.is_set():
+            self._record_heartbeat()
             now_mono = time.monotonic()
             if now_mono - last_reaper_at >= self._reaper_interval_seconds:
                 self._run_reaper_once()

@@ -3,8 +3,8 @@
 import logging
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any, Self
 
 import pytest
 from fastapi.testclient import TestClient
@@ -105,7 +105,15 @@ def test_healthz_and_auth_401_www_authenticate_across_routes(
     """/healthz requires no auth; invalid auth on /v1/* and /mcp returns 401 + WWW-Authenticate."""
     health = api_client.get("/healthz")
     assert health.status_code == 200
-    assert health.json() == {"status": "ok", "llm": "fake", "embeddings": "fake"}
+    body = health.json()
+    assert body["status"] == "ok"
+    assert body["db"] == "ok"
+    assert body["db_reachable"] is True
+    assert isinstance(body["pgvector_version"], str) and body["pgvector_version"]
+    assert body["llm"] == "fake"
+    assert body["embeddings"] == "fake"
+    assert body["pending_jobs"] == 0
+    assert "worker_last_heartbeat_age_seconds" in body
 
     _uid, _kid, revoked_key = _create_user_and_key(db_engine, suffix="revoked", revoked=True)
     bad_headers: list[dict[str, str]] = [
@@ -509,6 +517,13 @@ def test_per_key_rate_limiting_across_rest_and_mcp(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Per-key sliding-window rate limiter isolates keys and returns 429 rate_limited."""
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return cls(2026, 12, 7, 10, 0, 15, tzinfo=tz)
+
+    monkeypatch.setattr("app.auth.rate_limit.datetime", _FixedDatetime)
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     monkeypatch.setenv("LLM_PROVIDER", "fake")
     monkeypatch.setenv("SESSION_SECRET", "test-session-secret-at-least-32-chars-long")

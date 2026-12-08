@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     MCP_ALLOWED_ORIGINS: list[str] = []
     MAX_REQUEST_BODY_BYTES: int = Field(default=256 * 1024, ge=1)
     RATE_LIMIT_REQUESTS_PER_MINUTE: int = Field(default=60, ge=0)
+    IP_RATE_LIMIT_PER_MIN: int = Field(default=30, ge=0)
+    TRUSTED_PROXY_CIDRS: list[str] = Field(
+        default_factory=lambda: [
+            "127.0.0.1/32",
+            "::1/128",
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "100.64.0.0/10",
+        ]
+    )
     MAX_QUARANTINED_PER_KEY: int = Field(default=100, ge=1)
     ENABLE_INGEST_WORKER: bool = True
     INGEST_WORKER_POLL_SECONDS: float = Field(default=1.0, gt=0.0)
