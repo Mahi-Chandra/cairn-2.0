@@ -130,6 +130,12 @@ def _upsert_google_user_sync(
         db.close()
 
 
+@router.head("/", response_model=None)
+def landing_head() -> Response:
+    """Respond 200 OK with empty body for HEAD / health probes."""
+    return Response(status_code=200, headers=_LANDING_SECURITY_HEADERS)
+
+
 @router.get("/", response_model=None)
 def landing_page(
     request: Request,

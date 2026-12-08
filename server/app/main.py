@@ -7,22 +7,27 @@ import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from types import FrameType
+from typing import cast
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.mcpserver import MCPServer
+from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.v1 import router as v1_router
-from app.auth.rate_limit import reset_rate_limiter
+from app.auth.rate_limit import IPRateLimitMiddleware, reset_rate_limiter
 from app.auth.session import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
 from app.config import get_provider_health_names, get_settings, validate_startup_settings
 from app.console import CONSOLE_STATIC_DIR, console_router
 from app.db import (
+    MIN_PGVECTOR_VERSION,
     get_engine,
     get_session_factory,
+    parse_pgvector_version,
     verify_embedding_schema_dim,
     verify_pgvector_version,
 )
@@ -33,6 +38,12 @@ from app.memory.worker import BackgroundIngestWorker
 from app.providers.factory import close_cached_provider, get_cached_provider
 
 logger = logging.getLogger("app.request")
+_OAUTH_DISCOVERY_PATHS: frozenset[str] = frozenset(
+    {
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+    }
+)
 
 
 class RequestLoggingMiddleware:
@@ -67,11 +78,17 @@ class RequestLoggingMiddleware:
             key_id = state.get("cairn_key_id") if isinstance(state, dict) else None
             method = scope.get("method", "-")
             path = scope.get("path", "-")
-            logger.info(
+            resolved_status = status_code if status_code is not None else 500
+            log_fn = (
+                logger.debug
+                if resolved_status == 404 and path in _OAUTH_DISCOVERY_PATHS
+                else logger.info
+            )
+            log_fn(
                 "http_request method=%s path=%s status=%d key_id=%s duration_ms=%.2f",
                 method,
                 path,
-                status_code if status_code is not None else 500,
+                resolved_status,
                 key_id if isinstance(key_id, str) and key_id else "-",
                 duration_ms,
             )
@@ -127,6 +144,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             shutdown_grace_seconds=settings.INGEST_SHUTDOWN_GRACE_SECONDS,
         )
         worker.start()
+    application.state.ingest_worker = worker
 
     mcp_server: MCPServer[object] = application.state.mcp_server
     try:
@@ -137,6 +155,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             async with mcp_server.session_manager.run():
                 yield
     finally:
+        application.state.ingest_worker = None
         if worker is not None:
             worker.stop(timeout=settings.INGEST_SHUTDOWN_GRACE_SECONDS)
         close_cached_provider()
@@ -159,10 +178,36 @@ def _mount_mcp(application: FastAPI) -> None:
     application.state.mcp_server = mcp_server
 
 
+def _query_health_db() -> tuple[str, int]:
+    """Verify DB reachability, pgvector >= 0.8.0, and count pending/processing ingest jobs."""
+    engine = get_engine()
+    with engine.connect() as conn:
+        installed = conn.execute(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        ).scalar_one_or_none()
+        if installed is None:
+            raise RuntimeError("pgvector extension 'vector' is not installed.")
+        installed_version = str(installed)
+        if parse_pgvector_version(installed_version)[:3] < MIN_PGVECTOR_VERSION:
+            raise RuntimeError(
+                f"pgvector version {installed_version} is older than required 0.8.0."
+            )
+        pending_count = int(
+            conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM raw_inputs "
+                    "WHERE status IN ('pending', 'pending_extraction', 'processing')"
+                )
+            ).scalar_one()
+        )
+    return installed_version, pending_count
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = get_settings()
     application = FastAPI(title=settings.PRODUCT_NAME, lifespan=lifespan)
+    application.state.ingest_worker = None
     register_exception_handlers(application)
     application.mount(
         "/console/static",
@@ -183,17 +228,69 @@ def create_app() -> FastAPI:
         https_only=(settings.ENV == "prod"),
     )
     application.add_middleware(RequestBodyLimitMiddleware)
+    application.add_middleware(IPRateLimitMiddleware)
     application.add_middleware(RequestLoggingMiddleware)
 
+    @application.get("/.well-known/oauth-protected-resource")
+    @application.get("/.well-known/oauth-protected-resource/mcp")
+    def oauth_protected_resource_probe(request: Request) -> JSONResponse:
+        """Decline MCP OAuth protected-resource discovery cleanly with 404."""
+        logger.debug(
+            "MCP OAuth discovery probe declined; static Bearer auth required path=%s",
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=404,
+            content={
+                "error": {
+                    "code": "oauth_not_supported",
+                    "message": "Static Bearer API key required; OAuth discovery is not enabled.",
+                }
+            },
+        )
+
     @application.get("/healthz")
-    def healthz() -> dict[str, str]:
-        """Return server health status and active provider names (no keys or prefixes)."""
+    def healthz() -> JSONResponse:
+        """Return DB, pgvector, worker heartbeat, pending jobs, and provider health."""
         providers = get_provider_health_names(get_settings())
-        return {
-            "status": "ok",
-            "llm": providers["llm"],
-            "embeddings": providers["embeddings"],
-        }
+        worker_obj = cast(
+            BackgroundIngestWorker | None,
+            getattr(application.state, "ingest_worker", None),
+        )
+        worker_heartbeat_age = (
+            worker_obj.last_heartbeat_age_seconds() if worker_obj is not None else None
+        )
+        try:
+            installed_version, pending_count = _query_health_db()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Health check DB check failed error=%s", type(exc).__name__)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "error",
+                    "db": "unreachable",
+                    "db_reachable": False,
+                    "pgvector_version": None,
+                    "llm": providers["llm"],
+                    "embeddings": providers["embeddings"],
+                    "worker_last_heartbeat_age_seconds": worker_heartbeat_age,
+                    "pending_jobs": None,
+                },
+            )
+
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ok",
+                "db": "ok",
+                "db_reachable": True,
+                "pgvector_version": installed_version,
+                "llm": providers["llm"],
+                "embeddings": providers["embeddings"],
+                "worker_last_heartbeat_age_seconds": worker_heartbeat_age,
+                "pending_jobs": pending_count,
+            },
+        )
 
     return application
 
