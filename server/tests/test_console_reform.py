@@ -174,8 +174,9 @@ def test_review_batch_grouping_and_approve_batch_with_csrf(
 
     review_resp = console_client.get("/review")
     assert review_resp.status_code == 200
-    assert "export - conversation export-conv-42 (3)" in review_resp.text
-    assert "Approve all from this batch (3)" in review_resp.text
+    assert "Import · export-conv-42 (3)" in review_resp.text
+    assert "Bulk approve batch" in review_resp.text
+    assert "Available after Step 9" in review_resp.text
 
     csrf = _extract_csrf(review_resp.text)
     # Missing CSRF fails 403

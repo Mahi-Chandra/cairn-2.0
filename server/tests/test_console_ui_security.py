@@ -186,3 +186,153 @@ def test_overview_page_renders_live_user_data_and_escapes_xss(
     assert "Waiting review fact" in resp.text
     assert "Prefers &lt;img src=x onerror=alert(1)&gt;" in resp.text
     assert "<img src=x onerror=alert(1)>" not in resp.text
+
+
+def test_raw_inputs_excludes_body_from_html_and_filters_step3(
+    ui_client: TestClient,
+    db_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/raw-inputs omits message bodies from HTML until Show fetches /raw-inputs/{id}/text."""
+    from app.auth.keys import create_api_key
+
+    assert ui_client.get("/raw-inputs", follow_redirects=False).status_code == 303
+
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-step3-raw",
+        email="step3@example.com",
+        name="Step Three",
+    )
+
+    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+    with session_factory() as db:
+        user = db.execute(select(User).where(User.google_sub == "sub-step3-raw")).scalar_one()
+        key_row, _ = create_api_key(
+            db, user_id=user.id, name="Desktop", kind="assistant", max_trust="low"
+        )
+        failed_row = RawInput(
+            user_id=user.id,
+            container_tag="default",
+            content="SECRET_RAW_PAYLOAD_XYZ <img src=x onerror=alert(1)>",
+            declared_source="user_message",
+            client_source="claude_desktop",
+            status="failed",
+            attempts=2,
+            last_error="Extraction failed: timeout.\nTraceback details hidden",
+            key_id=key_row.id,
+        )
+        done_row = RawInput(
+            user_id=user.id,
+            container_tag="default",
+            content="ANOTHER_DONE_BODY_ABC",
+            declared_source="user_document",
+            client_source="export",
+            status="completed",
+            attempts=1,
+            key_id=key_row.id,
+        )
+        db.add_all([failed_row, done_row])
+        db.commit()
+        failed_id = failed_row.id
+
+    html_resp = ui_client.get("/raw-inputs")
+    assert html_resp.status_code == 200
+    assert "SECRET_RAW_PAYLOAD_XYZ" not in html_resp.text
+    assert "ANOTHER_DONE_BODY_ABC" not in html_resp.text
+    assert "Traceback" not in html_resp.text
+    assert "Extraction failed: timeout." in html_resp.text
+    assert "Pending 0" in html_resp.text
+    assert "Failed 1" in html_resp.text
+    assert "Done 1" in html_resp.text
+
+    filtered = ui_client.get("/raw-inputs", params={"status": "failed", "q": "SECRET_RAW"})
+    assert filtered.status_code == 200
+    assert "Extraction failed: timeout." in filtered.text
+    assert "SECRET_RAW_PAYLOAD_XYZ" not in filtered.text
+
+    text_resp = ui_client.get(
+        f"/raw-inputs/{failed_id}/text",
+        headers={"Accept": "application/json"},
+    )
+    assert text_resp.status_code == 200
+    assert text_resp.json()["text"] == "SECRET_RAW_PAYLOAD_XYZ <img src=x onerror=alert(1)>"
+
+
+def test_review_tabs_json_actions_and_keys_step5_stubs(
+    ui_client: TestClient,
+    db_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/review supports server tabs and JSON approve/reject; /keys disables Step 5 types."""
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-step3-rev",
+        email="rev3@example.com",
+        name="Rev Three",
+    )
+
+    keys_resp = ui_client.get("/keys")
+    assert keys_resp.status_code == 200
+    assert "Available after Step 5" in keys_resp.text
+
+    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+    vec = [0.0] * EXPECTED_EMBED_DIM
+    vec[0] = 1.0
+    with session_factory() as db:
+        user = db.execute(select(User).where(User.google_sub == "sub-step3-rev")).scalar_one()
+        sens = Memory(
+            user_id=user.id,
+            container_tag="default",
+            fact="Allergic to tree nuts.",
+            kind="fact",
+            sensitive=True,
+            confidence=0.95,
+            embedding=vec,
+            source="user_message",
+            client_source="claude_desktop",
+            declared_trust="high",
+            effective_trust="medium",
+            status="quarantined",
+        )
+        imp = Memory(
+            user_id=user.id,
+            container_tag="default",
+            fact="Imported reading goal.",
+            kind="goal",
+            sensitive=False,
+            confidence=0.60,
+            embedding=vec,
+            source="self_chat",
+            client_source="export",
+            conversation_id="conv-imp-1",
+            declared_trust="medium",
+            effective_trust="low",
+            status="quarantined",
+        )
+        db.add_all([sens, imp])
+        db.commit()
+        imp_id = imp.id
+
+    sens_tab = ui_client.get("/review", params={"tab": "sensitive"})
+    assert sens_tab.status_code == 200
+    assert "Allergic to tree nuts." in sens_tab.text
+    assert "Imported reading goal." not in sens_tab.text
+
+    imp_tab = ui_client.get("/review", params={"tab": "import"})
+    assert imp_tab.status_code == 200
+    assert "Imported reading goal." in imp_tab.text
+    assert "Allergic to tree nuts." not in imp_tab.text
+
+    # Inline JSON approve uses exact same CSRF check + session
+    csrf_token = sens_tab.text.split('name="csrf_token" value="')[1].split('"')[0]
+    ok_json = ui_client.post(
+        f"/review/{imp_id}/approve",
+        data={"csrf_token": csrf_token},
+        headers={"Accept": "application/json"},
+    )
+    assert ok_json.status_code == 200
+    assert ok_json.json()["status"] == "ok"
+    assert ok_json.json()["pending_count"] == 1

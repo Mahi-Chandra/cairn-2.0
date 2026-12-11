@@ -1,133 +1,216 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+
 {% block content %}
-<div class="page-stack">
-  {% if new_raw_key %}
-  <div class="key-reveal">
-    <strong>New API key (shown once, copy it now):</strong><br>
-    <code>{{ new_raw_key }}</code>
+<header class="flex flex-wrap items-start justify-between gap-md">
+  <div class="flex flex-col gap-xs">
+    <h1 class="font-title text-title-lg text-light-on-background dark:text-dark-on-background">API keys</h1>
+    <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">
+      Each connected app gets its own key. Revoke a key to disconnect that app.
+    </p>
+  </div>
+  <button id="open-create-key" type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">
+    Create key
+  </button>
+</header>
+
+{% if error_message %}
+<div role="alert" class="px-lg py-md rounded bg-light-status-rejected dark:bg-dark-status-rejected border border-light-on-status-rejected/30 dark:border-dark-on-status-rejected/30 text-light-on-status-rejected dark:text-dark-on-status-rejected font-body text-body-sm">
+  {{ error_message }}
+</div>
+{% endif %}
+
+<section class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded overflow-x-auto">
+  {% if keys %}
+  <table class="w-full text-left border-collapse">
+    <thead>
+      <tr class="border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38] text-label-sm text-light-secondary dark:text-dark-secondary">
+        <th class="px-lg py-md font-label">Name</th>
+        <th class="px-lg py-md font-label">Type</th>
+        <th class="px-lg py-md font-label">Created</th>
+        <th class="px-lg py-md font-label">Last used</th>
+        <th class="px-lg py-md font-label">Status</th>
+        <th class="px-lg py-md font-label text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38] text-body-sm">
+      {% for key in keys %}
+      <tr data-key-row="{{ key.id }}" class="{{ '' if key.is_active else 'opacity-60' }}">
+        <td class="px-lg py-md">
+          <div class="flex flex-col gap-0.5">
+            <span class="font-label {{ 'text-light-on-surface dark:text-dark-on-surface' if key.is_active else 'text-light-secondary dark:text-dark-secondary' }}">{{ key.name }}</span>
+            <span class="font-mono text-[11px] text-light-secondary dark:text-dark-secondary">{{ key.key_prefix }}… · {{ key.max_trust }}</span>
+          </div>
+        </td>
+        <td class="px-lg py-md">
+          <span title="{{ key.type_tooltip }}" class="inline-flex items-center px-sm py-xs rounded-sm font-label text-label-sm {{ 'bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint' if key.kind == 'self_chat' else 'bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-on-surface dark:text-dark-on-surface' }}">
+            {{ key.type_label }}
+          </span>
+        </td>
+        <td class="px-lg py-md text-light-secondary dark:text-dark-secondary tabular-nums whitespace-nowrap">{{ key.created_label }}</td>
+        <td class="px-lg py-md text-light-secondary dark:text-dark-secondary tabular-nums whitespace-nowrap">{{ key.last_used_label }}</td>
+        <td class="px-lg py-md" data-key-status-cell>
+          {% if key.is_active %}
+          <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm">
+            {{ icon("check_circle", "w-3.5 h-3.5") }}
+            <span>Active</span>
+          </span>
+          {% else %}
+          <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-replaced dark:bg-dark-status-replaced text-light-on-status-replaced dark:text-dark-on-status-replaced font-label text-label-sm">
+            {{ icon("block", "w-3.5 h-3.5") }}
+            <span>Revoked</span>
+          </span>
+          {% endif %}
+        </td>
+        <td class="px-lg py-md text-right whitespace-nowrap" data-key-actions-cell>
+          <div class="inline-flex items-center gap-md">
+            {% if key.quarantined_count > 0 %}
+            <form
+              method="post"
+              action="/keys/{{ key.id }}/reject-quarantined"
+              data-confirm="Reject all {{ key.quarantined_count }} quarantined memories from {{ key.name }}?"
+              data-confirm-title="Reject quarantined memories"
+              data-confirm-action="Reject all"
+              class="inline"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="font-label text-label-sm text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline">
+                Reject all quarantined ({{ key.quarantined_count }})
+              </button>
+            </form>
+            {% endif %}
+            {% if key.is_active %}
+            <form
+              method="post"
+              action="/keys/{{ key.id }}/revoke"
+              data-async-revoke
+              class="inline"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="font-label text-label-md text-light-on-status-rejected dark:text-dark-on-status-rejected hover:underline">Revoke</button>
+            </form>
+            {% endif %}
+          </div>
+          <p data-key-error role="alert" class="hidden mt-xs font-body text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected text-right"></p>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="px-lg py-2xl text-center flex flex-col items-center gap-xs">
+    <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">No API keys yet.</p>
+    <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Create a key to connect an AI tool such as Claude Desktop or Claude Code.</p>
   </div>
   {% endif %}
+</section>
 
-  {% if error_message %}
-  <div class="alert">{{ error_message }}</div>
-  {% endif %}
+<!-- Create / Reveal Key Dialog (480px) -->
+<div
+  id="create-key-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="create-key-title"
+  data-open-on-load="{{ 'true' if new_raw_key else 'false' }}"
+  class="{{ '' if new_raw_key else 'hidden ' }}fixed inset-0 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-lg z-40"
+>
+  <div class="w-full max-w-[480px] bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded-lg p-xl flex flex-col gap-lg shadow-lg">
+    <div class="flex items-center justify-between">
+      <h2 id="create-key-title" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Create API key</h2>
+      <button id="close-create-key" type="button" aria-label="Close dialog" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-secondary dark:text-dark-secondary hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+        {{ icon("close", "w-4 h-4") }}
+      </button>
+    </div>
 
-  <div class="card">
-    <h2>Create API Key</h2>
-    <form method="post" action="/keys">
+    <!-- Step 1: Form -->
+    <form id="create-step-1" method="post" action="/keys" class="{{ 'hidden ' if new_raw_key else '' }}flex flex-col gap-md">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <div class="table-wrap">
-        <table class="create-key-table">
-          <tbody>
-            <tr>
-              <th><label for="key-name">Key Name</label></th>
-              <td class="field-control">
-                <input id="key-name" type="text" name="name" required maxlength="128" placeholder="claude-desktop-self">
-              </td>
-              <td class="field-help muted">Label shown in your API keys table and quarantine review queue.</td>
-            </tr>
-            <tr>
-              <th><label for="key-kind">Kind</label></th>
-              <td class="field-control">
-                <div class="select-wrap">
-                  <select id="key-kind" name="kind">
-                    <option value="assistant" selected>assistant (default: low)</option>
-                    <option value="self_chat">self_chat (claude-desktop-self, default: medium)</option>
-                    <option value="app">app (default: medium)</option>
-                  </select>
-                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </div>
-              </td>
-              <td class="field-help muted"><code class="nowrap">assistant</code> routes all writes to review; <code class="nowrap">self_chat</code> auto-activates clean typed self-facts (confidence >= 0.8, non-sensitive, no conflict); <code class="nowrap">app</code> activates plain non-instruction facts.</td>
-            </tr>
-            <tr>
-              <th><label for="key-trust">Trust Ceiling</label></th>
-              <td class="field-control">
-                <div class="select-wrap">
-                  <select id="key-trust" name="max_trust">
-                    <option value="" selected>default (low for assistant, medium for self_chat/app)</option>
-                    <option value="low">low</option>
-                    <option value="medium">medium (trusted mode)</option>
-                    <option value="high">high</option>
-                  </select>
-                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </div>
-              </td>
-              <td class="field-help muted">Caps effective trust for every write (<code class="nowrap">high</code> lets <code class="nowrap">user_message</code> facts activate even when directive).</td>
-            </tr>
-            <tr>
-              <th>Action</th>
-              <td class="field-control" colspan="2">
-                <button type="submit" class="primary">Create Key</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+
+      <label class="flex flex-col gap-xs">
+        <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Name</span>
+        <input
+          id="create-key-name"
+          type="text"
+          name="name"
+          required
+          placeholder="e.g. Claude Desktop"
+          class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-md focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
+        >
+      </label>
+
+      <div class="flex flex-col gap-sm">
+        <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Type</span>
+
+        <label class="p-md rounded border-[1.5px] border-light-primary/60 dark:border-dark-primary/60 bg-light-primary-tint/40 dark:bg-dark-primary-tint/40 flex items-start gap-sm cursor-pointer">
+          <input type="radio" name="kind" value="assistant" checked class="mt-xs text-light-primary focus:ring-light-primary">
+          <span class="flex flex-col">
+            <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Assistant</span>
+            <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">General apps. Saves wait for review.</span>
+          </span>
+        </label>
+
+        <label class="p-md rounded border border-light-border dark:border-dark-border flex items-start gap-sm opacity-60 cursor-not-allowed">
+          <input type="radio" name="kind" value="self_chat" disabled class="mt-xs">
+          <span class="flex flex-col gap-0.5 flex-1">
+            <span class="flex items-center justify-between gap-sm">
+              <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Self-capture</span>
+              <span class="px-xs py-0.5 rounded bg-light-surface-subtle dark:bg-dark-surface-subtle font-label text-[11px] text-light-secondary dark:text-dark-secondary">Available after Step 5</span>
+            </span>
+            <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Your own chats. Can save automatically under set rules.</span>
+          </span>
+        </label>
+
+        <label class="p-md rounded border border-light-border dark:border-dark-border flex items-start gap-sm opacity-60 cursor-not-allowed">
+          <input type="radio" name="kind" value="export" disabled class="mt-xs">
+          <span class="flex flex-col gap-0.5 flex-1">
+            <span class="flex items-center justify-between gap-sm">
+              <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Export</span>
+              <span class="px-xs py-0.5 rounded bg-light-surface-subtle dark:bg-dark-surface-subtle font-label text-[11px] text-light-secondary dark:text-dark-secondary">Available after Step 5</span>
+            </span>
+            <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Imports from your data export file.</span>
+          </span>
+        </label>
+      </div>
+
+      <label class="flex flex-col gap-xs">
+        <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Trust ceiling</span>
+        <select
+          name="max_trust"
+          class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm focus:outline-none focus:border-light-primary dark:focus:border-dark-primary"
+        >
+          <option value="" selected>Default (low — best when reading web pages)</option>
+          <option value="low">Low (quarantine untrusted extracts)</option>
+          <option value="medium">Medium (user documents)</option>
+          <option value="high">High (trusted mode)</option>
+        </select>
+        <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary">Keep low when tools browse untrusted web pages; reserve trusted mode for dedicated workflows.</span>
+      </label>
+
+      <div class="flex items-center justify-end gap-sm pt-sm border-t border-light-border dark:border-dark-border">
+        <button id="cancel-create-key" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Cancel</button>
+        <button id="submit-create-key" type="submit" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Create key</button>
       </div>
     </form>
-  </div>
 
-  <div class="card fill-card">
-    <div class="section-head">
-      <h2>Your API Keys</h2>
-      <form class="inline-form" method="post" action="/sessions/revoke-all" data-confirm-title="Sign out all browsers" data-confirm="Do you really want to sign out all active browser sessions?">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="danger">Sign out all browsers</button>
-      </form>
+    <!-- Step 2: Reveal Key Once -->
+    {% if new_raw_key %}
+    <div id="create-step-2" class="flex flex-col gap-md">
+      <div class="p-md rounded bg-light-background dark:bg-dark-background border-[1.5px] border-[#C7C5BC] dark:border-[#474742] flex items-center justify-between gap-sm">
+        <span id="revealed-raw-key" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface break-all"><code>{{ new_raw_key }}</code></span>
+        <button id="copy-raw-key" type="button" class="shrink-0 px-sm py-xs rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Copy</button>
+      </div>
+      <p class="font-body text-body-sm text-light-on-status-review dark:text-dark-on-status-review">
+        Copy it now. You won't be able to see it again.
+      </p>
+      <div class="flex items-center justify-end pt-sm border-t border-light-border dark:border-dark-border">
+        <button id="done-create-key" type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Done</button>
+      </div>
     </div>
-    {% if keys %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Kind</th>
-            <th>Ceiling</th>
-            <th>Prefix</th>
-            <th>Quarantined</th>
-            <th>Created</th>
-            <th>Last Used</th>
-            <th>Status</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for key in keys %}
-          <tr>
-            <td>{{ key.name }}</td>
-            <td>{{ key.kind }}</td>
-            <td>{{ key.max_trust }}</td>
-            <td><code class="nowrap">{{ key.key_prefix }}</code></td>
-            <td>{{ key.quarantined_count }}</td>
-            <td class="nowrap">{{ key.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
-            <td class="nowrap">{% if key.last_used_at %}{{ key.last_used_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
-            <td>{% if key.revoked_at %}Revoked{% else %}Active{% endif %}</td>
-            <td>
-              {% if not key.revoked_at %}
-              <form class="inline-form" method="post" action="/keys/{{ key.id }}/revoke" data-confirm-title="Revoke API key" data-confirm="Do you really want to revoke this API key? Connected clients using it will stop working.">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="danger">Revoke</button>
-              </form>
-              {% endif %}
-              {% if key.quarantined_count > 0 %}
-              <form class="inline-form" method="post" action="/keys/{{ key.id }}/reject-quarantined" data-confirm-title="Reject quarantined memories" data-confirm="Do you really want to delete all quarantined memories created by this key?">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="danger">Reject all quarantined ({{ key.quarantined_count }})</button>
-              </form>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="muted">No API keys created yet.</p>
     {% endif %}
   </div>
-
-  <p class="footnote">
-    Note: Opting an assistant key into <code>medium</code> (trusted mode) lets a web page or external text the assistant reads and writes under <code>user_document</code>/<code>user_message</code> plant active memories if phrased without instruction words. Keep <code>assistant</code> keys on <code>low</code>, and use a dedicated <code>self_chat</code> key named <code>claude-desktop-self</code> only for Claude Desktop personal preferences.
-  </p>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/keys.js"></script>
 {% endblock %}

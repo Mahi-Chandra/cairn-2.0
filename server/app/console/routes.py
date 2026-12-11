@@ -10,7 +10,7 @@ import anyio
 import jinja2
 from authlib.integrations.starlette_client import OAuthError  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from joserfc.errors import JoseError
 from sqlalchemy.orm import Session
@@ -75,6 +75,11 @@ _LANDING_SECURITY_HEADERS: dict[str, str] = {
 }
 
 router = APIRouter(tags=["console"])
+
+
+def _wants_json(request: Request) -> bool:
+    """Return True when the caller explicitly requests JSON (inline console fetch)."""
+    return "application/json" in request.headers.get("accept", "").lower()
 
 
 def _render_console(
@@ -359,7 +364,7 @@ def keys_page(
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    keys = service.list_console_keys(db, user_id=user.id)
+    keys = queries.list_enriched_keys(db, user_id=user.id)
     return _render_console(
         request,
         "keys.html",
@@ -409,7 +414,7 @@ def create_key_route(
         error_message = exc.message
         status_code = 400
 
-    keys = service.list_console_keys(db, user_id=user.id)
+    keys = queries.list_enriched_keys(db, user_id=user.id)
     return _render_console(
         request,
         "keys.html",
@@ -436,8 +441,12 @@ def revoke_key_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.revoke_console_key(db, user_id=user.id, key_id=key_id)
+    if _wants_json(request):
+        return JSONResponse({"status": "ok", "key_id": str(key_id), "is_active": False})
     return RedirectResponse(url="/keys", status_code=303)
 
 
@@ -460,37 +469,30 @@ def reject_quarantined_by_key_route(
 @router.get("/review", response_model=None)
 def review_queue_page(
     request: Request,
+    tab: str = Query(default="all"),
     cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),  # noqa: B008
 ) -> Response:
-    """Render paginated quarantined memories grouped by source and conversation."""
+    """Render paginated quarantined memories grouped by source and filtered by tab."""
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    page = service.list_review_queue(
+    review_data = queries.list_console_review_filtered(
         db,
         user_id=user.id,
-        limit=service.REVIEW_QUEUE_PAGE_SIZE,
+        tab=tab,
         cursor=cursor,
-    )
-    groups = service.group_review_items(page.items)
-    summary = service.get_activity_summary(db, user_id=user.id)
-    next_page_url = (
-        f"/review?{urlencode({'cursor': page.next_cursor})}"
-        if page.next_cursor is not None
-        else None
     )
     return _render_console(
         request,
         "review.html",
-        title="Review Queue",
+        title="Waiting for review",
         current_user=user,
         db=db,
         context={
-            "items": page.items,
-            "groups": groups,
-            "summary": summary,
-            "next_page_url": next_page_url,
+            "review": review_data,
+            "tabs": queries.REVIEW_TABS,
+            "pending_review_count": review_data.total_pending,
         },
     )
 
@@ -531,8 +533,18 @@ def approve_memory_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.approve_memory(db, provider=provider, user_id=user.id, memory_id=memory_id)
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "status": "ok",
+                "memory_id": str(memory_id),
+                "pending_count": queries.get_sidebar_pending_count(db, user_id=user.id),
+            }
+        )
     return RedirectResponse(url="/review", status_code=303)
 
 
@@ -547,8 +559,18 @@ def reject_memory_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.reject_memory(db, user_id=user.id, memory_id=memory_id)
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "status": "ok",
+                "memory_id": str(memory_id),
+                "pending_count": queries.get_sidebar_pending_count(db, user_id=user.id),
+            }
+        )
     return RedirectResponse(url="/review", status_code=303)
 
 
@@ -667,24 +689,31 @@ def forget_memory_console_route(
 @router.get("/raw-inputs", response_model=None)
 def raw_inputs_page(
     request: Request,
+    q: str = Query(default=""),
+    status: str = Query(default=""),
     cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),  # noqa: B008
 ) -> Response:
-    """List raw_inputs owned by the signed-in console user for inspection and deletion."""
+    """List raw_inputs metadata without message bodies (Rule 6)."""
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    page = service.list_console_raw_inputs(
+    page = queries.list_console_raw_inputs_filtered(
         db,
         user_id=user.id,
+        q=q,
+        status=status,
         limit=service.REVIEW_QUEUE_PAGE_SIZE,
         cursor=cursor,
     )
-    next_page_url = (
-        f"/raw-inputs?{urlencode({'cursor': page.next_cursor})}"
-        if page.next_cursor is not None
-        else None
-    )
+    next_page_url: str | None = None
+    if page.next_cursor is not None:
+        next_params: dict[str, str] = {"cursor": page.next_cursor}
+        if page.q:
+            next_params["q"] = page.q
+        if page.selected_status:
+            next_params["status"] = page.selected_status
+        next_page_url = f"/raw-inputs?{urlencode(next_params)}"
     return _render_console(
         request,
         "raw_inputs.html",
@@ -692,9 +721,32 @@ def raw_inputs_page(
         current_user=user,
         db=db,
         context={
+            "page": page,
             "items": page.items,
             "retention_days": page.retention_days,
             "next_page_url": next_page_url,
+        },
+    )
+
+
+@router.get("/raw-inputs/{raw_input_id}/text", response_model=None)
+def get_raw_input_text_route(
+    raw_input_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Fetch stored raw message text on demand behind session + user_id scope (Rule 6, T11)."""
+    user = _load_session_user(db, request)
+    if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
+        return RedirectResponse(url="/login", status_code=303)
+    content = queries.get_raw_input_text(db, user_id=user.id, raw_input_id=raw_input_id)
+    return JSONResponse(
+        {"id": str(raw_input_id), "text": content},
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 

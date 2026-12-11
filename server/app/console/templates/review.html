@@ -1,165 +1,181 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="page-stack">
-  <div class="card">
-    <div class="section-head">
-      <h2>Quarantine Review Queue</h2>
-      <span class="muted">Only signed-in users can approve or reject quarantined items.</span>
-    </div>
-    <div class="table-wrap">
-      <table class="summary-table">
-        <thead>
-          <tr>
-            <th>Pending on Page</th>
-            <th>Total Pending</th>
-            <th>Captured This Week</th>
-            <th>Instruction-Like</th>
-            <th>With Similar Active Facts</th>
-            <th>Providers</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="stat-value">{{ items | length }}</td>
-            <td class="stat-value">{{ summary.pending_review_count }}</td>
-            <td class="stat-value">{{ summary.captured_this_week }}</td>
-            <td class="stat-value">{{ items | selectattr("is_instruction") | list | length }}</td>
-            <td class="stat-value">{{ items | selectattr("similar_active_facts") | list | length }}</td>
-            <td>
-              <span class="badge">llm:{{ summary.llm_provider }}</span>
-              <span class="badge">embeddings:{{ summary.embeddings_provider }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+{% from "_icons.html" import icon %}
 
-  {% if groups %}
-  <div class="card">
-    <div class="section-head">
-      <h2>Batch Review by Source &amp; Conversation</h2>
-      <span class="muted">Preview up to 20 items per group and approve clean batches together.</span>
+{% block main_container %}
+<main class="flex-1 min-w-0 p-xl pb-24 max-w-[1040px] flex flex-col gap-lg">
+  <header class="flex flex-col gap-xs">
+    <div class="flex items-center gap-sm">
+      <h1 class="font-title text-title-lg text-light-on-background dark:text-dark-on-background">Waiting for review</h1>
+      <span id="review-pending-badge" class="inline-flex items-center justify-center min-w-[24px] h-6 px-sm rounded-full bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-on-surface dark:text-dark-on-surface font-label text-label-sm tabular-nums">{{ review.total_pending }}</span>
     </div>
-    {% for group in groups %}
-    <div class="batch-group">
-      <div class="section-head">
-        <strong>{{ group.group_label }} ({{ group.total_count }})</strong>
-        <form class="inline-form" method="post" action="/review/approve-batch" data-confirm-title="Approve batch" data-confirm="Approve all {{ group.total_count }} quarantined item(s) from {{ group.group_label }}?">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="client_source" value="{{ group.client_source }}">
-          <input type="hidden" name="conversation_id" value="{{ group.conversation_id or '' }}">
-          <button type="submit" class="primary">Approve all from this batch ({{ group.total_count }})</button>
-        </form>
-      </div>
-      <ul>
-        {% for preview in group.items[:20] %}
-        <li><code>{{ preview.attribute }}</code>: {{ preview.fact }} <span class="muted">({{ preview.reason }})</span></li>
-        {% endfor %}
-      </ul>
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-
-  <div class="card fill-card">
-    <h2>Quarantined Facts</h2>
-    {% if items %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Fact (Untrusted Data)</th>
-            <th>Container</th>
-            <th>API Key</th>
-            <th>Source / Client</th>
-            <th>Trust</th>
-            <th>Reason</th>
-            <th>Created</th>
-            <th>Decision</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in items %}
-          <tr>
-            <td class="fact-cell">{{ item.fact }}</td>
-            <td><code>{{ item.container_tag }}</code></td>
-            <td>{{ item.created_by_key_name or "(deleted key)" }}</td>
-            <td>
-              <span class="badge">{{ item.source }}</span>
-              <span class="badge">{{ item.client_source }}</span>
-            </td>
-            <td><span class="badge">{{ item.trust }}</span></td>
-            <td>
-              <span class="badge">{{ item.reason }}</span>
-              {% if item.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
-              {% if item.sensitive %}<span class="badge">sensitive</span>{% endif %}
-            </td>
-            <td class="nowrap muted">{{ item.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
-            <td class="actions-cell">
-              {% if item.is_instruction %}
-              <div class="warn">Warning: approving activates an instruction-like item.</div>
-              {% endif %}
-              <form class="inline-form" method="post" action="/review/{{ item.id }}/approve">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="primary">{% if item.is_instruction %}Approve Instruction{% else %}Approve{% endif %}</button>
-              </form>
-              <form class="inline-form" method="post" action="/review/{{ item.id }}/reject" data-confirm-title="Reject quarantined memory" data-confirm="Do you really want to reject and delete this quarantined memory?">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="danger">Reject</button>
-              </form>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% if next_page_url %}
-    <p class="action-links">
-      <a href="{{ next_page_url }}">Next page &rarr;</a>
+    <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">
+      Review what {{ product_name }} wants to keep. Nothing here counts until you approve it.
     </p>
-    {% endif %}
-    {% else %}
-    <p class="muted">No quarantined memories awaiting review.</p>
+  </header>
+
+  <nav role="tablist" aria-label="Review categories" class="flex flex-wrap items-center gap-xs border-b border-light-border dark:border-dark-border pb-sm">
+    {% for tab_key, tab_label in tabs %}
+    <a
+      href="/review?tab={{ tab_key }}"
+      role="tab"
+      aria-selected="{{ 'true' if review.selected_tab == tab_key else 'false' }}"
+      class="h-8 px-md rounded inline-flex items-center font-label text-label-md {{ 'bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint' if review.selected_tab == tab_key else 'text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle' }}"
+    >{{ tab_label }}</a>
+    {% endfor %}
+  </nav>
+
+  <div id="review-sections-container" class="flex flex-col gap-xl" data-csrf-token="{{ csrf_token }}">
+    {% if review.sections %}
+      {% for sec in review.sections %}
+      <section data-review-section class="flex flex-col gap-md">
+        <div class="flex flex-wrap items-center justify-between gap-md">
+          <h2 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">{{ sec.header_label }}</h2>
+          {% if sec.is_import %}
+          <div class="flex items-center gap-sm">
+            <button
+              type="button"
+              disabled
+              title="Available after Step 9"
+              class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-label text-label-sm text-light-secondary dark:text-dark-secondary opacity-60 cursor-not-allowed"
+            >Bulk approve batch</button>
+            <span class="font-body text-[11px] text-light-secondary dark:text-dark-secondary">Available after Step 9</span>
+          </div>
+          {% endif %}
+        </div>
+
+        {% for card in sec.items %}
+        <article
+          data-review-card
+          data-memory-id="{{ card.raw.id }}"
+          data-sensitive="{{ 'true' if card.raw.sensitive else 'false' }}"
+          data-fact="{{ card.raw.fact }}"
+          class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex items-start gap-md"
+        >
+          <input
+            type="checkbox"
+            data-review-checkbox
+            aria-label="Select memory: {{ card.raw.fact }}"
+            class="mt-xs w-4 h-4 rounded-sm border-[#C7C5BC] dark:border-[#474742] text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary"
+          >
+          <div class="flex-1 flex flex-col gap-md min-w-0">
+            <div class="flex flex-wrap items-start justify-between gap-sm">
+              <h3 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface">{{ card.raw.fact }}</h3>
+              <div class="flex flex-wrap items-center gap-xs shrink-0">
+                {% if card.reason_category in ('conflict', 'sensitive', 'instruction') %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-review dark:bg-dark-status-review text-light-on-status-review dark:text-dark-on-status-review font-label text-label-sm whitespace-nowrap">
+                  {% if card.reason_category == 'conflict' %}
+                  {{ icon("compare_arrows", "w-3.5 h-3.5") }}
+                  {% elif card.reason_category == 'sensitive' %}
+                  {{ icon("shield", "w-3.5 h-3.5") }}
+                  {% else %}
+                  {{ icon("error", "w-3.5 h-3.5") }}
+                  {% endif %}
+                  <span>{{ card.reason_label }}</span>
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm whitespace-nowrap">
+                  {% if card.reason_category == 'import' %}
+                  {{ icon("upload_file", "w-3.5 h-3.5") }}
+                  {% else %}
+                  {{ icon("help_outline", "w-3.5 h-3.5") }}
+                  {% endif %}
+                  <span>{{ card.reason_label }}</span>
+                </span>
+                {% endif %}
+              </div>
+            </div>
+
+            {% if card.primary_conflict_fact %}
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-sm">
+              <div class="p-md rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border flex flex-col gap-xs">
+                <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Saved now</span>
+                <p class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{{ card.primary_conflict_fact }}</p>
+              </div>
+              <div class="p-md rounded bg-light-primary-tint dark:bg-dark-primary-tint border border-light-border dark:border-dark-border flex flex-col gap-xs">
+                <span class="font-label text-label-sm text-light-on-primary-tint dark:text-dark-on-primary-tint">New</span>
+                <p class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{{ card.raw.fact }}</p>
+              </div>
+            </div>
+            {% endif %}
+
+            {% if card.raw.is_instruction %}
+            <p class="px-sm py-xs rounded bg-light-status-review dark:bg-dark-status-review text-light-on-status-review dark:text-dark-on-status-review font-body text-body-sm">
+              Warning: approving activates an instruction-like item.
+            </p>
+            {% endif %}
+
+            <p class="font-body text-label-sm text-light-secondary dark:text-dark-secondary">
+              Kind: {{ card.raw.kind }} · Attribute: {{ card.raw.attribute }}
+              {% if card.raw.confidence is not none %} · Confidence: {{ "%.2f"|format(card.raw.confidence) }}{% endif %}
+              {% if card.raw.created_by_key_name %} · Key: {{ card.raw.created_by_key_name }}{% endif %}
+            </p>
+
+            <footer class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-light-border dark:border-dark-border">
+              <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums">{{ card.client_label }} · {{ card.time_label }}</span>
+              <div class="flex items-center gap-sm">
+                <button
+                  type="button"
+                  disabled
+                  title="Available after Step 8"
+                  class="px-sm py-xs rounded text-light-secondary dark:text-dark-secondary opacity-60 cursor-not-allowed font-label text-label-sm"
+                >Edit</button>
+                <form method="post" action="/review/{{ card.raw.id }}/reject" data-review-action="reject" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject</button>
+                </form>
+                <form method="post" action="/review/{{ card.raw.id }}/approve" data-review-action="approve" class="inline">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="px-md py-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">
+                    {{ "Approve Instruction" if card.raw.is_instruction else "Approve" }}
+                  </button>
+                </form>
+              </div>
+            </footer>
+            <p data-card-error role="alert" class="hidden font-body text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected"></p>
+          </div>
+        </article>
+        {% endfor %}
+      </section>
+      {% endfor %}
     {% endif %}
   </div>
 
-  {% if items %}
-  {% set has_similar = items | selectattr("similar_active_facts") | list | length > 0 %}
-  <div class="card">
-    <div class="section-head">
-      <h2>Similar Active Facts</h2>
-      <span class="muted">Read-only comparison; approving may supersede or corroborate matches.</span>
-    </div>
-    {% if has_similar %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Quarantined Fact</th>
-            <th>Existing Active Fact</th>
-            <th>Source</th>
-            <th>Trust</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in items %}
-          {% for cand in item.similar_active_facts %}
-          <tr>
-            <td>{{ item.fact }}</td>
-            <td class="fact-cell">{{ cand.fact }}</td>
-            <td><span class="badge">{{ cand.source }}</span></td>
-            <td><span class="badge">{{ cand.trust }}</span></td>
-          </tr>
-          {% endfor %}
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="muted">No similar active facts above threshold.</p>
-    {% endif %}
+  <!-- Empty State -->
+  <div id="review-empty-state" class="{{ 'hidden ' if review.sections else '' }}bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-2xl text-center">
+    <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+      Nothing waiting. {{ product_name }} shows here anything it isn't sure about.
+    </p>
+  </div>
+
+  {% if review.next_page_url %}
+  <div class="flex justify-end">
+    <a href="{{ review.next_page_url }}" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+      Next page
+    </a>
   </div>
   {% endif %}
+</main>
+
+<!-- Sticky Selection Bar -->
+<div id="bulk-selection-bar" class="hidden fixed bottom-0 left-[220px] right-0 bg-light-surface dark:bg-dark-surface border-t-[1.5px] border-[#C7C5BC] dark:border-[#474742] px-xl py-md flex flex-col gap-xs z-20">
+  <div class="flex flex-wrap items-center justify-between gap-md">
+    <div class="flex items-center gap-md">
+      <span id="bulk-selected-count" class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface tabular-nums">0 selected</span>
+      <span id="bulk-progress-text" class="font-body text-body-sm text-light-secondary dark:text-dark-secondary"></span>
+    </div>
+    <div class="flex items-center gap-sm">
+      <button id="bulk-reject-btn" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+        Reject selected
+      </button>
+      <button id="bulk-approve-btn" type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">
+        Approve selected
+      </button>
+    </div>
+  </div>
+  <p id="bulk-error-box" role="alert" class="hidden font-body text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected"></p>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/review.js"></script>
 {% endblock %}
