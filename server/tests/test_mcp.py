@@ -279,7 +279,7 @@ def test_mcp_initialize_and_tool_discovery(
     assert "pasted" in ingest_desc
     assert "tool_output" in ingest_desc
 
-    # Verify scripts/create_key.py defaults assistant->low, self_chat->medium, app->medium, S1=0.70.
+    # Verify scripts/create_key.py defaults assistant->low, self_chat->medium, app->medium, S1=0.80.
     default_uid, _prefix, default_raw_key = seed_dev_api_key(email="default-trust@example.com")
     assert default_raw_key.startswith("ck_")
     app_uid, _app_prefix, app_raw_key = seed_dev_api_key(
@@ -302,7 +302,7 @@ def test_mcp_initialize_and_tool_discovery(
         assert self_row.kind == "self_chat"
         assert self_row.max_trust == "medium"
 
-    assert get_settings().S1_SIMILARITY_THRESHOLD == 0.70
+    assert get_settings().S1_SIMILARITY_THRESHOLD == 0.80
 
 
 def test_mcp_e2e_lifecycle_and_t9_wrapping(

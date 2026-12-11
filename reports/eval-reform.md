@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Superseded by live Anthropic + Voyage evaluation:** This report records the historical offline `FakeProvider` baseline (`2026-11-29`). See [reports/eval-live-anthropic.md](./eval-live-anthropic.md) for the live `claude-haiku-4-5` + `voyage-3-lite` (`dim=512`) calibration results and `S1_SIMILARITY_THRESHOLD = 0.80` selection.
+
 # Cairn Reform Evaluation Report
 
 - **Generated:** 2026-11-29 08:19 UTC

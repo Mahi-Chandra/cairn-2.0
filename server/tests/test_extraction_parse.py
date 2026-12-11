@@ -219,20 +219,37 @@ def test_voyage_embedder_512_dim_and_error_mapping() -> None:
         embedder.close()
 
 
-def test_startup_validation_checks_anthropic_voyage_and_schema_dim(db_engine: Any) -> None:
+def test_startup_validation_checks_anthropic_voyage_and_schema_dim(
+    db_engine: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Startup validation fails loudly when keys are missing or EMBED_DIM mismatches."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("VOYAGE_API_KEY", raising=False)
     secret = "test-session-secret-at-least-32-chars-long"
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         validate_startup_settings(
-            Settings(SESSION_SECRET=secret, LLM_PROVIDER="anthropic", VOYAGE_API_KEY="v")
+            Settings(
+                _env_file=None,
+                SESSION_SECRET=secret,
+                LLM_PROVIDER="anthropic",
+                ANTHROPIC_API_KEY=None,
+                VOYAGE_API_KEY="v",
+            )
         )
     with pytest.raises(RuntimeError, match="VOYAGE_API_KEY"):
         validate_startup_settings(
-            Settings(SESSION_SECRET=secret, LLM_PROVIDER="anthropic", ANTHROPIC_API_KEY="a")
+            Settings(
+                _env_file=None,
+                SESSION_SECRET=secret,
+                LLM_PROVIDER="anthropic",
+                ANTHROPIC_API_KEY="a",
+                VOYAGE_API_KEY=None,
+            )
         )
     with pytest.raises(RuntimeError, match="EMBED_DIM must be 512"):
         validate_startup_settings(
             Settings(
+                _env_file=None,
                 SESSION_SECRET=secret,
                 LLM_PROVIDER="anthropic",
                 ANTHROPIC_API_KEY="a",
@@ -242,6 +259,7 @@ def test_startup_validation_checks_anthropic_voyage_and_schema_dim(db_engine: An
         )
 
     valid_settings = Settings(
+        _env_file=None,
         SESSION_SECRET=secret,
         LLM_PROVIDER="anthropic",
         ANTHROPIC_API_KEY="a",
