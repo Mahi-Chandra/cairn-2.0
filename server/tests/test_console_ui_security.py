@@ -472,3 +472,28 @@ def test_themes_page_accents_and_mode_controls_step5(
         "Moss Meadow",
     ):
         assert accent_name in resp.text
+
+
+def test_edit_dialog_and_bulk_approve_disabled_notes_step6(
+    ui_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/timeline and /review include the Edit dialog with Save disabled until Step 8."""
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-step6",
+        email="step6@example.com",
+        name="Step Six",
+    )
+
+    tl_resp = ui_client.get("/timeline")
+    assert tl_resp.status_code == 200
+    assert 'id="edit-memory-modal"' in tl_resp.text
+    assert 'id="edit-save-btn"' in tl_resp.text
+    assert "Available after Step 8" in tl_resp.text
+
+    rev_resp = ui_client.get("/review")
+    assert rev_resp.status_code == 200
+    assert 'id="edit-memory-modal"' in rev_resp.text
+    assert "Available after Step 8" in rev_resp.text

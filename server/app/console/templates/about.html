@@ -1,96 +1,119 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="page-stack">
-  <div class="card">
-    <div class="section-head">
-      <h2>Activity Summary</h2>
-      <span class="muted">Live overview of captured memories and active providers.</span>
-    </div>
-    <div class="table-wrap">
-      <table class="summary-table">
-        <thead>
-          <tr>
-            <th>Active Memories</th>
-            <th>Captured This Week</th>
-            <th>Pending Review</th>
-            <th>Last Capture</th>
-            <th>Providers</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td class="stat-value">{{ summary.active_count }}</td>
-            <td class="stat-value">{{ summary.captured_this_week }}</td>
-            <td class="stat-value">{{ summary.pending_review_count }}</td>
-            <td class="nowrap muted">{% if summary.last_capture_at %}{{ summary.last_capture_at.strftime("%Y-%m-%d %H:%M UTC") }}{% else %}-{% endif %}</td>
-            <td>
-              <span class="badge">llm:{{ summary.llm_provider }}</span>
-              <span class="badge">embeddings:{{ summary.embeddings_provider }}</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
+{% from "_icons.html" import icon %}
 
-  <div class="card fill-card">
-    <div class="section-head">
-      <h2>What Cairn Knows About You</h2>
-      <span class="muted">Active memories grouped by attribute, with source provenance and history.</span>
+{% block content %}
+<header class="flex flex-wrap items-start justify-between gap-md">
+  <div class="flex flex-col gap-xs">
+    <h1 class="font-title text-title-lg text-light-on-background dark:text-dark-on-background">What Cairn Knows About You</h1>
+    <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">
+      Active structured knowledge grouped by attribute, plus recent replacement history and session security.
+    </p>
+  </div>
+  <form
+    method="post"
+    action="/sessions/revoke-all"
+    data-confirm="Sign out all active browser sessions on every device?"
+    data-confirm-title="Revoke all sessions"
+    data-confirm-action="Revoke sessions"
+  >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-status-rejected dark:text-dark-on-status-rejected border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-status-rejected dark:hover:bg-dark-status-rejected">
+      Revoke all sessions
+    </button>
+  </form>
+</header>
+
+<!-- Activity & Provider Summary -->
+<section aria-label="Activity summary" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-md">
+  <div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex flex-col gap-xs">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Active memories</span>
+    <span class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ summary.active_count }}</span>
+  </div>
+  <div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex flex-col gap-xs">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Waiting for review</span>
+    <span class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ summary.pending_review_count }}</span>
+  </div>
+  <div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex flex-col gap-xs">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Captured this week</span>
+    <span class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ summary.captured_this_week }}</span>
+  </div>
+  <div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex flex-col gap-xs">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Providers</span>
+    <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">llm:{{ summary.llm_provider }}</span>
+    <span class="font-mono text-mono-sm text-light-secondary dark:text-dark-secondary">embeddings:{{ summary.embeddings_provider }}</span>
+  </div>
+</section>
+
+<!-- Grouped Memories -->
+{% if grouped_memories %}
+<div class="flex flex-col gap-lg">
+  {% for group_label, items in grouped_memories %}
+  <section class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded flex flex-col">
+    <div class="px-lg py-md border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38] flex items-center justify-between">
+      <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface">{{ group_label | capitalize }} ({{ items | length }})</h2>
     </div>
-    {% if grouped_memories %}
-      {% for attr, attr_items in grouped_memories %}
-      <h3>{{ attr | capitalize }} ({{ attr_items | length }})</h3>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Fact</th>
-              <th>Client</th>
-              <th>Conversation</th>
-              <th>Date</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for mem in attr_items %}
-            <tr>
-              <td class="fact-cell">
-                <div>{{ mem.fact }}</div>
-                {% set prior = history_by_memory_id.get(mem.id, []) %}
-                {% if prior %}
-                <div class="muted">
-                  {% for old in prior %}
-                  <div>Replaced ({{ old.superseded_at.strftime("%Y-%m-%d") }}): {{ old.fact }}</div>
-                  {% endfor %}
-                </div>
-                {% endif %}
-              </td>
-              <td><span class="badge">{{ mem.client_source }}</span></td>
-              <td class="nowrap muted">{{ mem.conversation_id or "-" }}</td>
-              <td class="nowrap muted">{{ mem.created_at.strftime("%Y-%m-%d") }}</td>
-              <td class="actions-cell">
-                <form class="inline-form" method="post" action="/memories/{{ mem.id }}/edit">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="next_path" value="/about">
-                  <input type="text" name="fact" value="{{ mem.fact }}" maxlength="300" required aria-label="Edit fact">
-                  <button type="submit" class="primary">Edit</button>
-                </form>
-                <form class="inline-form" method="post" action="/memories/{{ mem.id }}/forget" data-confirm-title="Forget memory" data-confirm="Do you really want to forget this memory? This permanently deletes it.">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                  <input type="hidden" name="next_path" value="/about">
-                  <button type="submit" class="danger">Forget</button>
-                </form>
-              </td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+
+    <div class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+      {% for mem in items %}
+      <div class="p-lg flex flex-col gap-md">
+        <div class="flex flex-wrap items-start justify-between gap-md">
+          <div class="flex flex-col gap-xs min-w-0 flex-1">
+            <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{{ mem.fact }}</p>
+            <p class="font-body text-label-sm text-light-secondary dark:text-dark-secondary">
+              {{ mem.client_source }}{% if mem.conversation_id %} · {{ mem.conversation_id }}{% endif %} · {{ mem.kind }} · trust: {{ mem.trust }}
+            </p>
+          </div>
+          <span class="inline-flex items-center px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap">
+            {{ mem.status }}
+          </span>
+        </div>
+
+        {% set prior = history_by_memory_id.get(mem.id, []) %}
+        {% if prior %}
+        <div class="p-sm rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border flex flex-col gap-xs">
+          <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Replaced</span>
+          {% for old in prior %}
+          <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">{{ old.superseded_at.strftime("%Y-%m-%d") }}: {{ old.fact }}</p>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="flex flex-wrap items-center justify-between gap-md pt-xs border-t border-light-border dark:border-dark-border">
+          <form method="post" action="/memories/{{ mem.id }}/edit" class="flex flex-wrap items-center gap-xs flex-1 min-w-[260px]">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next_path" value="/about">
+            <input
+              type="text"
+              name="fact"
+              value="{{ mem.fact }}"
+              aria-label="Edit fact text"
+              class="flex-1 min-w-[200px] h-8 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm"
+            >
+            <button type="submit" class="h-8 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Update</button>
+          </form>
+
+          <form
+            method="post"
+            action="/memories/{{ mem.id }}/forget"
+            data-confirm="Forget this memory? It will be removed from search and future answers."
+            data-confirm-title="Forget memory"
+            data-confirm-action="Forget"
+          >
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next_path" value="/about">
+            <button type="submit" class="h-8 px-sm rounded font-label text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected hover:bg-light-status-rejected dark:hover:bg-dark-status-rejected">Forget</button>
+          </form>
+        </div>
       </div>
       {% endfor %}
-    {% else %}
-    <p class="muted">No active memories stored yet.</p>
-    {% endif %}
-  </div>
+    </div>
+  </section>
+  {% endfor %}
 </div>
+{% else %}
+<div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-2xl text-center">
+  <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">No active structured memories yet.</p>
+  <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary mt-xs">Approved facts and preferences will appear grouped by attribute here.</p>
+</div>
+{% endif %}
 {% endblock %}

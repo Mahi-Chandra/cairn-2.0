@@ -115,9 +115,12 @@
               <div class="flex items-center gap-sm">
                 <button
                   type="button"
-                  disabled
-                  title="Available after Step 8"
-                  class="px-sm py-xs rounded text-light-secondary dark:text-dark-secondary opacity-60 cursor-not-allowed font-label text-label-sm"
+                  data-open-edit
+                  data-edit-fact="{{ card.raw.fact }}"
+                  data-edit-kind="{{ card.raw.kind }}"
+                  data-edit-attribute="{{ card.raw.attribute }}"
+                  data-edit-preview="{{ 'Will supersede saved memory: ' ~ card.primary_conflict_fact if card.primary_conflict_fact else '' }}"
+                  class="px-sm py-xs rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-md"
                 >Edit</button>
                 <form method="post" action="/review/{{ card.raw.id }}/reject" data-review-action="reject" class="inline">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -174,8 +177,10 @@
   </div>
   <p id="bulk-error-box" role="alert" class="hidden font-body text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected"></p>
 </div>
+{% include "_edit_modal.html" %}
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="/static/js/edit-modal.js"></script>
 <script src="/static/js/review.js"></script>
 {% endblock %}

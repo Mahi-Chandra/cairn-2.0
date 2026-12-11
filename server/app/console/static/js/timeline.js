@@ -22,6 +22,7 @@
   var drawerEvidenceSec = document.getElementById('drawer-evidence-section');
   var drawerEvidenceEl = document.getElementById('drawer-evidence');
   var drawerHistoryEl = document.getElementById('drawer-history');
+  var drawerEditBtn = document.getElementById('drawer-edit-btn');
   var drawerForgetBtn = document.getElementById('drawer-forget-btn');
   var drawerErrorEl = document.getElementById('drawer-error');
 
@@ -226,6 +227,23 @@
       closeDrawer(true);
     }
   });
+
+  if (drawerEditBtn) {
+    drawerEditBtn.addEventListener('click', function () {
+      if (!activeDetail) return;
+      if (window.CairnUI && window.CairnUI.openEditModal) {
+        window.CairnUI.openEditModal(
+          {
+            fact: activeDetail.fact || '',
+            kind: activeDetail.kind || 'fact',
+            attribute: activeDetail.attribute || 'other',
+            preview: ''
+          },
+          drawerEditBtn
+        );
+      }
+    });
+  }
 
   if (drawerForgetBtn) {
     drawerForgetBtn.addEventListener('click', function () {

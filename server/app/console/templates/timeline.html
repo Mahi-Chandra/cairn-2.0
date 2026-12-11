@@ -328,7 +328,7 @@
       </div>
 
       <footer class="p-lg border-t border-light-border dark:border-dark-border flex items-center justify-between gap-md">
-        <button id="drawer-edit-btn" type="button" disabled title="Available after Step 8" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-secondary dark:text-dark-secondary border border-light-border dark:border-dark-border font-label text-label-md opacity-60 cursor-not-allowed">
+        <button id="drawer-edit-btn" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change">
           Edit
         </button>
         <button id="drawer-forget-btn" type="button" class="px-md py-sm rounded text-light-on-status-rejected dark:text-dark-on-status-rejected font-label text-label-md hover:bg-light-status-rejected dark:hover:bg-dark-status-rejected transition-colors duration-state-change">
@@ -338,8 +338,10 @@
     </aside>
   </div>
 </div>
+{% include "_edit_modal.html" %}
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="/static/js/edit-modal.js"></script>
 <script src="/static/js/timeline.js"></script>
 {% endblock %}
