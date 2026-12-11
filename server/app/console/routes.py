@@ -30,6 +30,7 @@ from app.auth.session import (
     verify_csrf_token,
 )
 from app.config import get_settings
+from app.console import queries
 from app.db import get_db, get_session_factory
 from app.deps import get_llm_provider
 from app.errors import InvalidRequestError
@@ -82,17 +83,28 @@ def _render_console(
     *,
     title: str,
     current_user: User | None,
+    db: Session | None = None,
     status_code: int = 200,
     context: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
 ) -> Response:
     """Render an autoescaped Jinja2 console page with strict CSP and cache headers."""
+    greeting_name, avatar_initial = queries.extract_user_greeting(current_user)
+    pending_count = (
+        queries.get_sidebar_pending_count(db, user_id=current_user.id)
+        if db is not None and current_user is not None
+        else 0
+    )
     ctx: dict[str, Any] = {
         "title": title,
         "current_user": current_user,
         "active_path": request.url.path,
         "product_name": get_settings().PRODUCT_NAME,
         "csrf_token": get_or_create_csrf_token(request) if current_user is not None else "",
+        "user_greeting_name": greeting_name,
+        "user_avatar_initial": avatar_initial,
+        "pending_review_count": pending_count,
+        "search_query": request.query_params.get("q", ""),
     }
     if context:
         ctx.update(context)
@@ -165,7 +177,7 @@ def login_page(
     """Render Google login page or login-not-configured notice."""
     user = _load_session_user(db, request)
     if user is not None:
-        return RedirectResponse(url="/keys", status_code=303)
+        return RedirectResponse(url="/overview", status_code=303)
     return _render_console(
         request,
         "login.html",
@@ -262,7 +274,7 @@ async def google_oauth_callback(request: Request) -> Response:
         _upsert_google_user_sync, sub, email, display_name
     )
     rotate_login_session(request, user_id, session_version=session_version)
-    return RedirectResponse(url="/keys", status_code=303)
+    return RedirectResponse(url="/overview", status_code=303)
 
 
 @router.post("/logout", response_model=None)
@@ -292,6 +304,28 @@ def revoke_all_sessions_route(
     return RedirectResponse(url="/login", status_code=303)
 
 
+@router.get("/overview", response_model=None)
+def overview_page(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the console home Overview dashboard scoped to the signed-in user."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    overview = queries.get_overview_data(db, user_id=user.id)
+    return _render_console(
+        request,
+        "overview.html",
+        title="Overview",
+        current_user=user,
+        db=db,
+        context={
+            "overview": overview,
+        },
+    )
+
+
 @router.get("/about", response_model=None)
 def about_page(
     request: Request,
@@ -307,6 +341,7 @@ def about_page(
         "about.html",
         title="What Cairn Knows",
         current_user=user,
+        db=db,
         context={
             "grouped_memories": data.grouped_memories,
             "history_by_memory_id": data.history_by_memory_id,
@@ -330,6 +365,7 @@ def keys_page(
         "keys.html",
         title="API Keys",
         current_user=user,
+        db=db,
         context={
             "keys": keys,
             "new_raw_key": None,
@@ -379,6 +415,7 @@ def create_key_route(
         "keys.html",
         title="API Keys",
         current_user=user,
+        db=db,
         status_code=status_code,
         context={
             "keys": keys,
@@ -448,6 +485,7 @@ def review_queue_page(
         "review.html",
         title="Review Queue",
         current_user=user,
+        db=db,
         context={
             "items": page.items,
             "groups": groups,
@@ -553,6 +591,7 @@ def browse_memories_page(
         "memories.html",
         title="Memories",
         current_user=user,
+        db=db,
         context={
             "memories": result.memories,
             "history_by_memory_id": history,
@@ -651,6 +690,7 @@ def raw_inputs_page(
         "raw_inputs.html",
         title="Raw Inputs",
         current_user=user,
+        db=db,
         context={
             "items": page.items,
             "retention_days": page.retention_days,
