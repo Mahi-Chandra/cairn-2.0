@@ -574,6 +574,61 @@ def reject_memory_route(
     return RedirectResponse(url="/review", status_code=303)
 
 
+@router.get("/timeline", response_model=None)
+def timeline_page(
+    request: Request,
+    from_date: str = Query(default="", alias="from"),
+    to_date: str = Query(default="", alias="to"),
+    preset: str = Query(default=""),
+    week: str = Query(default=""),
+    month: str = Query(default=""),
+    year: str = Query(default=""),
+    kind: list[str] = Query(default=[]),  # noqa: B008
+    status: str = Query(default=""),
+    source: str = Query(default=""),
+    q: str = Query(default=""),
+    conversation_id: str = Query(default=""),
+    container_tag: str = Query(default=""),
+    selected: str = Query(default=""),
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the chronological Timeline screen with date tree, filters, and detail drawer."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    timeline = queries.get_timeline_data(
+        db,
+        user_id=user.id,
+        from_str=from_date,
+        to_str=to_date,
+        preset=preset,
+        week=week,
+        month=month,
+        year=year,
+        kinds=kind,
+        status=status,
+        source=source,
+        q=q,
+        conversation_id=conversation_id,
+        container_tag=container_tag,
+        selected=selected,
+    )
+    return _render_console(
+        request,
+        "timeline.html",
+        title="Timeline",
+        current_user=user,
+        db=db,
+        context={
+            "timeline": timeline,
+            "timeline_kinds": queries.TIMELINE_KINDS,
+            "timeline_statuses": queries.TIMELINE_STATUSES,
+            "timeline_sources": queries.TIMELINE_SOURCES,
+            "timeline_presets": queries.TIMELINE_PRESETS,
+        },
+    )
+
+
 @router.get("/memories", response_model=None)
 def browse_memories_page(
     request: Request,
@@ -680,9 +735,13 @@ def forget_memory_console_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.forget_as_console(db, user_id=user.id, memory_id=memory_id)
-    target = next_path if next_path in ("/about", "/memories") else "/memories"
+    if _wants_json(request):
+        return JSONResponse({"status": "ok", "memory_id": str(memory_id)})
+    target = next_path if next_path in ("/about", "/memories", "/timeline") else "/memories"
     return RedirectResponse(url=target, status_code=303)
 
 

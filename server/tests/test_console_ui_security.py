@@ -336,3 +336,110 @@ def test_review_tabs_json_actions_and_keys_step5_stubs(
     assert ok_json.status_code == 200
     assert ok_json.json()["status"] == "ok"
     assert ok_json.json()["pending_count"] == 1
+
+
+def test_timeline_tree_filters_drawer_forget_and_xss_safety_step4(
+    ui_client: TestClient,
+    db_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/timeline computes date tree, filters by kind/status/source/week/q, scopes T11, forgets JSON."""
+    from datetime import UTC, datetime
+
+    assert ui_client.get("/timeline", follow_redirects=False).status_code == 303
+
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-timeline",
+        email="timeline@example.com",
+        name="Time Line",
+    )
+
+    session_factory = sessionmaker(bind=db_engine, expire_on_commit=False)
+    vec = [0.0] * EXPECTED_EMBED_DIM
+    vec[0] = 1.0
+    dt_dec7 = datetime(2026, 12, 7, 14, 20, tzinfo=UTC)  # 2026-W50 (Mon Dec 7 - Dec 13)
+    dt_dec1 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)  # 2026-W49
+    with session_factory() as db:
+        user = db.execute(select(User).where(User.google_sub == "sub-timeline")).scalar_one()
+        other = User(google_sub="sub-tl-other", email="tl-other@example.com", name="Other")
+        db.add(other)
+        db.flush()
+
+        m_goal = Memory(
+            user_id=user.id,
+            container_tag="default",
+            fact="Goal: ship Cairn v2",
+            kind="goal",
+            attribute="goal",
+            embedding=vec,
+            source="user_message",
+            client_source="claude_code",
+            conversation_id="conv-tl-1",
+            declared_trust="high",
+            effective_trust="high",
+            status="active",
+            created_at=dt_dec7,
+        )
+        m_xss = Memory(
+            user_id=user.id,
+            container_tag="default",
+            fact="Testing <img src=x onerror=alert(1)> payload",
+            kind="preference",
+            attribute="other",
+            embedding=vec,
+            source="web_page",
+            client_source="claude_desktop",
+            declared_trust="low",
+            effective_trust="low",
+            status="quarantined",
+            created_at=dt_dec1,
+        )
+        m_other = Memory(
+            user_id=other.id,
+            container_tag="default",
+            fact="SECRET_OTHER_USER_TIMELINE",
+            kind="goal",
+            embedding=vec,
+            source="user_message",
+            client_source="claude_code",
+            declared_trust="high",
+            effective_trust="high",
+            status="active",
+            created_at=dt_dec7,
+        )
+        db.add_all([m_goal, m_xss, m_other])
+        db.commit()
+        goal_id = m_goal.id
+
+    full = ui_client.get("/timeline")
+    assert full.status_code == 200
+    assert "2 memories" in full.text
+    assert "Week 50: Dec 7 to 13" in full.text
+    assert "Mon, Dec 7 · 1" in full.text
+    assert "Goal" in full.text
+    assert "SECRET_OTHER_USER_TIMELINE" not in full.text
+    assert "<img src=x onerror=alert(1)>" not in full.text
+    assert "onerror=alert(1)" in full.text  # escaped attribute/body text only
+
+    filtered_week = ui_client.get(
+        "/timeline",
+        params=[("week", "2026-W50"), ("kind", "goal"), ("kind", "preference")],
+    )
+    assert filtered_week.status_code == 200
+    assert "1 memory, Week 50 2026" in filtered_week.text
+    assert "Goal: ship Cairn v2" in filtered_week.text
+    assert "Testing &lt;img" not in filtered_week.text
+
+    # Forget JSON flow via drawer endpoint
+    csrf_token = full.text.split('name="csrf_token" value="')[1].split('"')[0]
+    forget_json = ui_client.post(
+        f"/memories/{goal_id}/forget",
+        data={"csrf_token": csrf_token, "next_path": "/timeline"},
+        headers={"Accept": "application/json"},
+    )
+    assert forget_json.status_code == 200
+    assert forget_json.json()["status"] == "ok"
+    with session_factory() as db:
+        assert db.get(Memory, goal_id) is None
