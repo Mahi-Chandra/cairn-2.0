@@ -2,20 +2,36 @@
   var modeButtons = document.querySelectorAll('button[data-theme-mode]');
   var accentCards = document.querySelectorAll('[data-accent-card]');
   var saveButtons = document.querySelectorAll('button[data-save-accent]');
-  var selectedLabel = document.getElementById('selected-accent-label');
+  var selectedLabel = document.getElementById('selected-accent-text') || document.getElementById('selected-accent-label');
 
-  var activeBtnClasses = [
+  var activeModeClasses = [
     'bg-light-surface',
     'dark:bg-dark-surface',
     'text-light-on-surface',
     'dark:text-dark-on-surface',
-    'border',
     'border-light-border',
     'dark:border-dark-border'
   ];
-  var idleBtnClasses = [
+  var idleModeClasses = [
+    'border-transparent',
     'text-light-secondary',
     'dark:text-dark-secondary'
+  ];
+
+  var activeSaveClasses = [
+    'bg-light-primary',
+    'dark:bg-dark-primary',
+    'text-light-on-primary',
+    'dark:text-dark-on-primary',
+    'border-transparent'
+  ];
+  var idleSaveClasses = [
+    'bg-light-surface-subtle',
+    'dark:bg-dark-surface-subtle',
+    'text-light-on-surface',
+    'dark:text-dark-on-surface',
+    'border-light-border',
+    'dark:border-dark-border'
   ];
 
   function getStoredMode() {
@@ -40,8 +56,8 @@
     modeButtons.forEach(function (btn) {
       var isSelected = btn.getAttribute('data-theme-mode') === mode;
       btn.setAttribute('aria-checked', String(isSelected));
-      activeBtnClasses.forEach(function (cls) { btn.classList.toggle(cls, isSelected); });
-      idleBtnClasses.forEach(function (cls) { btn.classList.toggle(cls, !isSelected); });
+      activeModeClasses.forEach(function (cls) { btn.classList.toggle(cls, isSelected); });
+      idleModeClasses.forEach(function (cls) { btn.classList.toggle(cls, !isSelected); });
     });
   }
 
@@ -57,6 +73,8 @@
       if (btn) {
         btn.textContent = isSelected ? 'Saved' : 'Save';
         btn.setAttribute('aria-pressed', String(isSelected));
+        activeSaveClasses.forEach(function (cls) { btn.classList.toggle(cls, isSelected); });
+        idleSaveClasses.forEach(function (cls) { btn.classList.toggle(cls, !isSelected); });
       }
     });
   }
@@ -70,8 +88,18 @@
     });
   });
 
+  accentCards.forEach(function (card) {
+    card.addEventListener('click', function () {
+      var accent = card.getAttribute('data-accent-card');
+      if (window.CairnUI && window.CairnUI.applyAccent) {
+        window.CairnUI.applyAccent(accent);
+      }
+    });
+  });
+
   saveButtons.forEach(function (btn) {
-    btn.addEventListener('click', function () {
+    btn.addEventListener('click', function (event) {
+      event.stopPropagation();
       var accent = btn.getAttribute('data-save-accent');
       if (window.CairnUI && window.CairnUI.applyAccent) {
         window.CairnUI.applyAccent(accent);

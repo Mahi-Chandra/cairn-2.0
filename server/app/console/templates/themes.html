@@ -17,7 +17,7 @@
       role="radio"
       aria-checked="false"
       data-theme-mode="light"
-      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
+      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs border border-transparent text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change"
     >
       {{ icon("light_mode", "w-[15px] h-[15px]") }}
       <span>Light</span>
@@ -27,7 +27,7 @@
       role="radio"
       aria-checked="false"
       data-theme-mode="dark"
-      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
+      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs border border-transparent text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change"
     >
       {{ icon("dark_mode", "w-[15px] h-[15px]") }}
       <span>Dark</span>
@@ -37,7 +37,7 @@
       role="radio"
       aria-checked="false"
       data-theme-mode="system"
-      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface"
+      class="px-md py-xs rounded-sm font-label text-label-sm inline-flex items-center gap-xs border border-transparent text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change"
     >
       <span>System</span>
     </button>
@@ -50,7 +50,10 @@
       <h2 class="font-title text-title-sm text-light-on-background dark:text-dark-on-background">Pastel accent themes</h2>
       <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary">· Saved on this device.</span>
     </div>
-    <span id="selected-accent-label" class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Selected: Sage Mist</span>
+    <span id="selected-accent-label" class="inline-flex items-center gap-xs font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+      <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary" aria-hidden="true"></span>
+      <span id="selected-accent-text">Selected: Sage Mist</span>
+    </span>
   </div>
 
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-lg items-stretch">
@@ -67,7 +70,7 @@
     <article
       data-accent-card="{{ key }}"
       data-selected="{{ 'true' if key == 'sage-mist' else 'false' }}"
-      class="theme-card bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-md flex flex-col justify-between gap-md"
+      class="theme-card cursor-pointer bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary/70 dark:hover:border-dark-primary/70 rounded p-md flex flex-col justify-between gap-md transition-colors duration-state-change"
     >
       <!-- Mini UI Preview -->
       <div class="w-full rounded bg-light-background dark:bg-[#161615] border border-light-border dark:border-[#2E2E2B] p-sm flex gap-sm">
