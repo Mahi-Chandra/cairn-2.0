@@ -1,6 +1,9 @@
 """Security, CSP header, template hygiene, and static-asset tests for the Stitch console."""
 
+import re
+import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +20,8 @@ from tests.test_console import _login_via_mock_google
 
 _EXPECTED_CONSOLE_CSP = (
     "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; "
-    "media-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    "connect-src 'self'; media-src 'self'; form-action 'self'; "
+    "frame-ancestors 'none'; base-uri 'none'"
 )
 _EXPECTED_LANDING_CSP = (
     "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; "
@@ -497,3 +501,125 @@ def test_edit_dialog_and_bulk_approve_disabled_notes_step6(
     assert rev_resp.status_code == 200
     assert 'id="edit-memory-modal"' in rev_resp.text
     assert "Available after Step 8" in rev_resp.text
+
+
+def test_section7_template_and_static_hygiene_scan() -> None:
+    """Section 7 Test 1 + Rule 4: Zero inline scripts/styles/handlers, external URLs, or DOM sinks."""
+    console_dir = Path(__file__).resolve().parents[1] / "app" / "console"
+    templates_dir = console_dir / "templates"
+    js_dir = console_dir / "static" / "js"
+    css_src = console_dir / "static" / "src" / "tailwind.css"
+
+    inline_script_re = re.compile(r"<script\b(?![^>]*\bsrc=)[^>]*>", re.IGNORECASE)
+    style_attr_re = re.compile(r"\sstyle\s*=", re.IGNORECASE)
+    on_attr_re = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
+    external_url_re = re.compile(r"https?://", re.IGNORECASE)
+    dom_sink_re = re.compile(
+        r"\.innerHTML\b|\.outerHTML\b|\.insertAdjacentHTML\b|\beval\s*\(|\bnew\s+Function\b|\|\s*safe\b"
+    )
+
+    scanned_files = (
+        sorted(templates_dir.glob("*.html"))
+        + sorted(js_dir.glob("*.js"))
+        + sorted((console_dir / "static").glob("*.js"))
+        + ([css_src] if css_src.exists() else [])
+    )
+    assert len(scanned_files) >= 12
+
+    for path in scanned_files:
+        text = path.read_text(encoding="utf-8")
+        assert not inline_script_re.search(text), f"Inline <script> in {path.name}"
+        if path.suffix == ".html":
+            assert not style_attr_re.search(text), f"style= attribute in {path.name}"
+            assert not on_attr_re.search(text), f"on*= attribute in {path.name}"
+        assert not external_url_re.search(text), f"External URL in {path.name}"
+        assert not dom_sink_re.search(text), f"Unsafe DOM/template sink in {path.name}"
+
+
+def test_section7_all_console_pages_auth_redirect_and_csp_headers(
+    ui_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Section 7 Tests 3 & 4: All console GETs redirect unauthenticated users and enforce strict CSP."""
+    console_paths = (
+        "/overview",
+        "/timeline",
+        "/memories",
+        "/review",
+        "/raw-inputs",
+        "/keys",
+        "/themes",
+        "/about",
+    )
+    for path in console_paths:
+        redir = ui_client.get(path, follow_redirects=False)
+        assert redir.status_code == 303, path
+        assert redir.headers["location"] == "/login"
+
+    raw_redir = ui_client.get(f"/raw-inputs/{uuid.uuid4()}/text", follow_redirects=False)
+    assert raw_redir.status_code == 303
+    assert raw_redir.headers["location"] == "/login"
+
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-sec-headers",
+        email="headers@example.com",
+        name="Sec Headers",
+    )
+
+    landing = ui_client.get("/")
+    assert landing.status_code == 200
+    assert landing.headers["content-security-policy"] == _EXPECTED_LANDING_CSP
+
+    for path in console_paths:
+        resp = ui_client.get(path)
+        assert resp.status_code == 200, path
+        assert resp.headers["content-security-policy"] == _EXPECTED_CONSOLE_CSP, path
+        assert resp.headers["x-content-type-options"] == "nosniff", path
+        assert resp.headers["x-frame-options"] == "DENY", path
+        assert resp.headers["referrer-policy"] == "no-referrer", path
+        assert resp.headers["cache-control"] == "no-store", path
+
+
+def test_section7_all_console_post_routes_require_csrf(ui_client: TestClient) -> None:
+    """Section 7 Test 2: Every console POST route rejects requests without a valid CSRF token."""
+    from fastapi.routing import APIRoute
+
+    from app.console.routes import router as console_router
+
+    uid = uuid.uuid4()
+    console_post_paths = sorted(
+        route.path
+        for route in console_router.routes
+        if isinstance(route, APIRoute) and route.methods is not None and "POST" in route.methods
+    )
+    expected_post_templates = {
+        "/logout",
+        "/sessions/revoke-all",
+        "/keys",
+        "/keys/{key_id}/revoke",
+        "/keys/{key_id}/reject-quarantined",
+        "/review/approve-batch",
+        "/review/{memory_id}/approve",
+        "/review/{memory_id}/reject",
+        "/memories/{memory_id}/edit",
+        "/memories/{memory_id}/restore",
+        "/memories/{memory_id}/forget",
+        "/raw-inputs/purge-expired",
+        "/raw-inputs/{raw_input_id}/requeue",
+        "/raw-inputs/{raw_input_id}/delete",
+    }
+    assert set(console_post_paths) == expected_post_templates
+
+    concrete_paths = [
+        p.replace("{key_id}", str(uid))
+        .replace("{memory_id}", str(uid))
+        .replace("{raw_input_id}", str(uid))
+        for p in console_post_paths
+    ]
+    for path in concrete_paths:
+        missing = ui_client.post(path, data={}, follow_redirects=False)
+        assert missing.status_code == 403, path
+        bad = ui_client.post(path, data={"csrf_token": "invalid-csrf"}, follow_redirects=False)
+        assert bad.status_code == 403, path
