@@ -10,7 +10,7 @@ import anyio
 import jinja2
 from authlib.integrations.starlette_client import OAuthError  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from joserfc.errors import JoseError
 from sqlalchemy.orm import Session
@@ -30,6 +30,7 @@ from app.auth.session import (
     verify_csrf_token,
 )
 from app.config import get_settings
+from app.console import queries
 from app.db import get_db, get_session_factory
 from app.deps import get_llm_provider
 from app.errors import InvalidRequestError
@@ -53,8 +54,9 @@ templates = Jinja2Templates(env=_JINJA_ENV)
 
 _CONSOLE_SECURITY_HEADERS: dict[str, str] = {
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'self'; script-src 'self'; media-src 'self'; "
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; "
+        "connect-src 'self'; media-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -63,14 +65,22 @@ _CONSOLE_SECURITY_HEADERS: dict[str, str] = {
 }
 
 _LANDING_SECURITY_HEADERS: dict[str, str] = {
-    **_CONSOLE_SECURITY_HEADERS,
     "Content-Security-Policy": (
         "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; "
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
     ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
 }
 
 router = APIRouter(tags=["console"])
+
+
+def _wants_json(request: Request) -> bool:
+    """Return True when the caller explicitly requests JSON (inline console fetch)."""
+    return "application/json" in request.headers.get("accept", "").lower()
 
 
 def _render_console(
@@ -79,17 +89,28 @@ def _render_console(
     *,
     title: str,
     current_user: User | None,
+    db: Session | None = None,
     status_code: int = 200,
     context: dict[str, Any] | None = None,
     headers: dict[str, str] | None = None,
 ) -> Response:
     """Render an autoescaped Jinja2 console page with strict CSP and cache headers."""
+    greeting_name, avatar_initial = queries.extract_user_greeting(current_user)
+    pending_count = (
+        queries.get_sidebar_pending_count(db, user_id=current_user.id)
+        if db is not None and current_user is not None
+        else 0
+    )
     ctx: dict[str, Any] = {
         "title": title,
         "current_user": current_user,
         "active_path": request.url.path,
         "product_name": get_settings().PRODUCT_NAME,
         "csrf_token": get_or_create_csrf_token(request) if current_user is not None else "",
+        "user_greeting_name": greeting_name,
+        "user_avatar_initial": avatar_initial,
+        "pending_review_count": pending_count,
+        "search_query": request.query_params.get("q", ""),
     }
     if context:
         ctx.update(context)
@@ -162,7 +183,7 @@ def login_page(
     """Render Google login page or login-not-configured notice."""
     user = _load_session_user(db, request)
     if user is not None:
-        return RedirectResponse(url="/keys", status_code=303)
+        return RedirectResponse(url="/overview", status_code=303)
     return _render_console(
         request,
         "login.html",
@@ -259,7 +280,7 @@ async def google_oauth_callback(request: Request) -> Response:
         _upsert_google_user_sync, sub, email, display_name
     )
     rotate_login_session(request, user_id, session_version=session_version)
-    return RedirectResponse(url="/keys", status_code=303)
+    return RedirectResponse(url="/overview", status_code=303)
 
 
 @router.post("/logout", response_model=None)
@@ -289,6 +310,46 @@ def revoke_all_sessions_route(
     return RedirectResponse(url="/login", status_code=303)
 
 
+@router.get("/overview", response_model=None)
+def overview_page(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the console home Overview dashboard scoped to the signed-in user."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    overview = queries.get_overview_data(db, user_id=user.id)
+    return _render_console(
+        request,
+        "overview.html",
+        title="Overview",
+        current_user=user,
+        db=db,
+        context={
+            "overview": overview,
+        },
+    )
+
+
+@router.get("/themes", response_model=None)
+def themes_page(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the Theme mode and accent selector page (per-device localStorage)."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    return _render_console(
+        request,
+        "themes.html",
+        title="Theme",
+        current_user=user,
+        db=db,
+    )
+
+
 @router.get("/about", response_model=None)
 def about_page(
     request: Request,
@@ -304,6 +365,7 @@ def about_page(
         "about.html",
         title="What Cairn Knows",
         current_user=user,
+        db=db,
         context={
             "grouped_memories": data.grouped_memories,
             "history_by_memory_id": data.history_by_memory_id,
@@ -321,12 +383,13 @@ def keys_page(
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    keys = service.list_console_keys(db, user_id=user.id)
+    keys = queries.list_enriched_keys(db, user_id=user.id)
     return _render_console(
         request,
         "keys.html",
         title="API Keys",
         current_user=user,
+        db=db,
         context={
             "keys": keys,
             "new_raw_key": None,
@@ -370,12 +433,13 @@ def create_key_route(
         error_message = exc.message
         status_code = 400
 
-    keys = service.list_console_keys(db, user_id=user.id)
+    keys = queries.list_enriched_keys(db, user_id=user.id)
     return _render_console(
         request,
         "keys.html",
         title="API Keys",
         current_user=user,
+        db=db,
         status_code=status_code,
         context={
             "keys": keys,
@@ -396,8 +460,12 @@ def revoke_key_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.revoke_console_key(db, user_id=user.id, key_id=key_id)
+    if _wants_json(request):
+        return JSONResponse({"status": "ok", "key_id": str(key_id), "is_active": False})
     return RedirectResponse(url="/keys", status_code=303)
 
 
@@ -420,36 +488,30 @@ def reject_quarantined_by_key_route(
 @router.get("/review", response_model=None)
 def review_queue_page(
     request: Request,
+    tab: str = Query(default="all"),
     cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),  # noqa: B008
 ) -> Response:
-    """Render paginated quarantined memories grouped by source and conversation."""
+    """Render paginated quarantined memories grouped by source and filtered by tab."""
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    page = service.list_review_queue(
+    review_data = queries.list_console_review_filtered(
         db,
         user_id=user.id,
-        limit=service.REVIEW_QUEUE_PAGE_SIZE,
+        tab=tab,
         cursor=cursor,
-    )
-    groups = service.group_review_items(page.items)
-    summary = service.get_activity_summary(db, user_id=user.id)
-    next_page_url = (
-        f"/review?{urlencode({'cursor': page.next_cursor})}"
-        if page.next_cursor is not None
-        else None
     )
     return _render_console(
         request,
         "review.html",
-        title="Review Queue",
+        title="Waiting for review",
         current_user=user,
+        db=db,
         context={
-            "items": page.items,
-            "groups": groups,
-            "summary": summary,
-            "next_page_url": next_page_url,
+            "review": review_data,
+            "tabs": queries.REVIEW_TABS,
+            "pending_review_count": review_data.total_pending,
         },
     )
 
@@ -490,8 +552,18 @@ def approve_memory_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.approve_memory(db, provider=provider, user_id=user.id, memory_id=memory_id)
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "status": "ok",
+                "memory_id": str(memory_id),
+                "pending_count": queries.get_sidebar_pending_count(db, user_id=user.id),
+            }
+        )
     return RedirectResponse(url="/review", status_code=303)
 
 
@@ -506,9 +578,74 @@ def reject_memory_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.reject_memory(db, user_id=user.id, memory_id=memory_id)
+    if _wants_json(request):
+        return JSONResponse(
+            {
+                "status": "ok",
+                "memory_id": str(memory_id),
+                "pending_count": queries.get_sidebar_pending_count(db, user_id=user.id),
+            }
+        )
     return RedirectResponse(url="/review", status_code=303)
+
+
+@router.get("/timeline", response_model=None)
+def timeline_page(
+    request: Request,
+    from_date: str = Query(default="", alias="from"),
+    to_date: str = Query(default="", alias="to"),
+    preset: str = Query(default=""),
+    week: str = Query(default=""),
+    month: str = Query(default=""),
+    year: str = Query(default=""),
+    kind: list[str] = Query(default=[]),  # noqa: B008
+    status: str = Query(default=""),
+    source: str = Query(default=""),
+    q: str = Query(default=""),
+    conversation_id: str = Query(default=""),
+    container_tag: str = Query(default=""),
+    selected: str = Query(default=""),
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the chronological Timeline screen with date tree, filters, and detail drawer."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    timeline = queries.get_timeline_data(
+        db,
+        user_id=user.id,
+        from_str=from_date,
+        to_str=to_date,
+        preset=preset,
+        week=week,
+        month=month,
+        year=year,
+        kinds=kind,
+        status=status,
+        source=source,
+        q=q,
+        conversation_id=conversation_id,
+        container_tag=container_tag,
+        selected=selected,
+    )
+    return _render_console(
+        request,
+        "timeline.html",
+        title="Timeline",
+        current_user=user,
+        db=db,
+        context={
+            "timeline": timeline,
+            "timeline_kinds": queries.TIMELINE_KINDS,
+            "timeline_statuses": queries.TIMELINE_STATUSES,
+            "timeline_sources": queries.TIMELINE_SOURCES,
+            "timeline_presets": queries.TIMELINE_PRESETS,
+        },
+    )
 
 
 @router.get("/memories", response_model=None)
@@ -550,6 +687,7 @@ def browse_memories_page(
         "memories.html",
         title="Memories",
         current_user=user,
+        db=db,
         context={
             "memories": result.memories,
             "history_by_memory_id": history,
@@ -616,42 +754,77 @@ def forget_memory_console_route(
     verify_csrf_token(request, csrf_token)
     user = _load_session_user(db, request)
     if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
         return RedirectResponse(url="/login", status_code=303)
     service.forget_as_console(db, user_id=user.id, memory_id=memory_id)
-    target = next_path if next_path in ("/about", "/memories") else "/memories"
+    if _wants_json(request):
+        return JSONResponse({"status": "ok", "memory_id": str(memory_id)})
+    target = next_path if next_path in ("/about", "/memories", "/timeline") else "/memories"
     return RedirectResponse(url=target, status_code=303)
 
 
 @router.get("/raw-inputs", response_model=None)
 def raw_inputs_page(
     request: Request,
+    q: str = Query(default=""),
+    status: str = Query(default=""),
     cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),  # noqa: B008
 ) -> Response:
-    """List raw_inputs owned by the signed-in console user for inspection and deletion."""
+    """List raw_inputs metadata without message bodies (Rule 6)."""
     user = _load_session_user(db, request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
-    page = service.list_console_raw_inputs(
+    page = queries.list_console_raw_inputs_filtered(
         db,
         user_id=user.id,
+        q=q,
+        status=status,
         limit=service.REVIEW_QUEUE_PAGE_SIZE,
         cursor=cursor,
     )
-    next_page_url = (
-        f"/raw-inputs?{urlencode({'cursor': page.next_cursor})}"
-        if page.next_cursor is not None
-        else None
-    )
+    next_page_url: str | None = None
+    if page.next_cursor is not None:
+        next_params: dict[str, str] = {"cursor": page.next_cursor}
+        if page.q:
+            next_params["q"] = page.q
+        if page.selected_status:
+            next_params["status"] = page.selected_status
+        next_page_url = f"/raw-inputs?{urlencode(next_params)}"
     return _render_console(
         request,
         "raw_inputs.html",
         title="Raw Inputs",
         current_user=user,
+        db=db,
         context={
+            "page": page,
             "items": page.items,
             "retention_days": page.retention_days,
             "next_page_url": next_page_url,
+        },
+    )
+
+
+@router.get("/raw-inputs/{raw_input_id}/text", response_model=None)
+def get_raw_input_text_route(
+    raw_input_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Fetch stored raw message text on demand behind session + user_id scope (Rule 6, T11)."""
+    user = _load_session_user(db, request)
+    if user is None:
+        if _wants_json(request):
+            return JSONResponse({"error": "Authentication required."}, status_code=401)
+        return RedirectResponse(url="/login", status_code=303)
+    content = queries.get_raw_input_text(db, user_id=user.id, raw_input_id=raw_input_id)
+    return JSONResponse(
+        {"id": str(raw_input_id), "text": content},
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 

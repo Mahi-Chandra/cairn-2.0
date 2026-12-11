@@ -1,0 +1,347 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+
+{% block main_container %}
+<div class="flex flex-1 min-w-0">
+  <!-- Browse Date Tree Panel (240px) -->
+  <aside aria-label="Browse by date" class="w-[240px] shrink-0 bg-light-surface dark:bg-dark-surface border-r-[1.5px] border-[#C7C5BC] dark:border-[#474742] p-md flex flex-col gap-md">
+    <div class="flex items-center justify-between px-xs">
+      <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface">Browse</h2>
+      {% if timeline.selected_week or timeline.selected_month or timeline.selected_year or timeline.selected_preset != 'all' %}
+      <a href="{{ timeline.reset_dates_url }}" class="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline">All dates</a>
+      {% endif %}
+    </div>
+
+    {% if timeline.years %}
+    <div class="flex flex-col gap-xs text-body-sm" data-date-tree>
+      {% for year_node in timeline.years %}
+      <div class="flex flex-col gap-xs" data-tree-group>
+        <div class="h-8 px-xs rounded flex items-center justify-between {{ 'bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint' if year_node.is_selected else 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle' }}">
+          <div class="flex items-center gap-xs min-w-0 flex-1">
+            <button
+              type="button"
+              data-tree-toggle
+              aria-expanded="{{ 'true' if year_node.is_expanded else 'false' }}"
+              aria-label="Toggle {{ year_node.year }}"
+              class="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-light-surface dark:hover:bg-dark-surface text-light-secondary dark:text-dark-secondary"
+            >
+              <span data-chevron-open class="{{ '' if year_node.is_expanded else 'hidden ' }}inline-flex items-center">{{ icon("expand_more", "w-4 h-4") }}</span>
+              <span data-chevron-closed class="{{ 'hidden ' if year_node.is_expanded else '' }}inline-flex items-center">{{ icon("chevron_right", "w-4 h-4") }}</span>
+            </button>
+            <a href="{{ year_node.url }}" class="font-label text-label-md truncate">{{ year_node.year }}</a>
+          </div>
+          <span class="text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums">{{ year_node.count }}</span>
+        </div>
+
+        <div data-tree-children class="{{ '' if year_node.is_expanded else 'hidden ' }}pl-md flex flex-col gap-xs">
+          {% for month_node in year_node.months %}
+          <div class="flex flex-col gap-xs" data-tree-group>
+            <div class="h-7 px-xs rounded flex items-center justify-between {{ 'bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint' if month_node.is_selected else 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle' }}">
+              <div class="flex items-center gap-xs min-w-0 flex-1">
+                <button
+                  type="button"
+                  data-tree-toggle
+                  aria-expanded="{{ 'true' if month_node.is_expanded else 'false' }}"
+                  aria-label="Toggle {{ month_node.label }} {{ year_node.year }}"
+                  class="inline-flex items-center justify-center w-5 h-5 rounded hover:bg-light-surface dark:hover:bg-dark-surface text-light-secondary dark:text-dark-secondary"
+                >
+                  <span data-chevron-open class="{{ '' if month_node.is_expanded else 'hidden ' }}inline-flex items-center">{{ icon("expand_more", "w-4 h-4") }}</span>
+                  <span data-chevron-closed class="{{ 'hidden ' if month_node.is_expanded else '' }}inline-flex items-center">{{ icon("chevron_right", "w-4 h-4") }}</span>
+                </button>
+                <a href="{{ month_node.url }}" class="font-label text-label-md truncate">{{ month_node.label }}</a>
+              </div>
+              <span class="text-label-sm tabular-nums text-light-secondary dark:text-dark-secondary">{{ month_node.count }}</span>
+            </div>
+
+            <div data-tree-children class="{{ '' if month_node.is_expanded else 'hidden ' }}pl-md flex flex-col gap-xs">
+              {% for week_node in month_node.weeks %}
+              <a
+                href="{{ week_node.url }}"
+                class="h-7 px-sm rounded flex items-center justify-between text-label-sm {{ 'bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label' if week_node.is_selected else 'text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle font-body' }}"
+              >
+                <span class="truncate">{{ week_node.label }}</span>
+                <span class="tabular-nums shrink-0 ml-xs">{{ week_node.count }}</span>
+              </a>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="px-xs font-body text-body-sm text-light-secondary dark:text-dark-secondary">No captured dates yet.</p>
+    {% endif %}
+  </aside>
+
+  <!-- Main Timeline Area + Detail Drawer -->
+  <div class="flex-1 flex min-w-0 relative">
+    <main class="flex-1 p-lg min-w-0 flex flex-col gap-md">
+      <!-- Filter Bar -->
+      <form id="timeline-filter-form" method="get" action="/timeline" class="flex flex-col gap-sm pb-sm border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38]">
+        {% for k_val in timeline.selected_kinds %}
+        <input type="hidden" name="kind" value="{{ k_val }}">
+        {% endfor %}
+        {% if timeline.conversation_id %}
+        <input type="hidden" name="conversation_id" value="{{ timeline.conversation_id }}">
+        {% endif %}
+        {% if timeline.container_tag %}
+        <input type="hidden" name="container_tag" value="{{ timeline.container_tag }}">
+        {% endif %}
+
+        <div class="flex flex-wrap items-center justify-between gap-sm">
+          <!-- Multi-select Kind Chips -->
+          <div class="inline-flex flex-wrap items-center gap-xs" role="group" aria-label="Memory kinds">
+            {% for kind_key, kind_label in timeline_kinds %}
+            {% set k_active = kind_key in timeline.selected_kinds %}
+            <a
+              href="{{ timeline.kind_toggle_urls[kind_key] }}"
+              aria-pressed="{{ 'true' if k_active else 'false' }}"
+              class="h-7 px-sm rounded-md inline-flex items-center border font-label text-label-sm whitespace-nowrap {{ 'bg-light-primary-tint dark:bg-dark-primary-tint border-light-primary dark:border-dark-primary text-light-on-primary-tint dark:text-dark-on-primary-tint' if k_active else 'bg-light-surface dark:bg-dark-surface border-[#C7C5BC] dark:border-[#474742] text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface' }}"
+            >{{ kind_label }}</a>
+            {% endfor %}
+          </div>
+
+          <!-- Controls: Status, Source, Presets, Copy Link -->
+          <div class="flex flex-wrap items-center gap-xs">
+            <select
+              id="timeline-status-select"
+              name="status"
+              aria-label="Filter by status"
+              class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface"
+            >
+              {% for st_key, st_label in timeline_statuses %}
+              <option value="{{ st_key }}" {% if timeline.selected_status == st_key %}selected{% endif %}>{{ st_label }}</option>
+              {% endfor %}
+            </select>
+
+            <select
+              id="timeline-source-select"
+              name="source"
+              aria-label="Filter by source"
+              class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface"
+            >
+              {% for src_key, src_label in timeline_sources %}
+              <option value="{{ src_key }}" {% if timeline.selected_source == src_key %}selected{% endif %}>{{ src_label }}</option>
+              {% endfor %}
+            </select>
+
+            <select
+              id="timeline-preset-select"
+              name="preset"
+              aria-label="Filter by date range"
+              class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface"
+            >
+              {% for p_key, p_label in timeline_presets %}
+              <option value="{{ p_key }}" {% if timeline.selected_preset == p_key %}selected{% endif %}>{{ p_label }}</option>
+              {% endfor %}
+            </select>
+
+            <div class="relative flex items-center">
+              <input
+                type="search"
+                name="q"
+                value="{{ timeline.q }}"
+                placeholder="Filter text..."
+                aria-label="Filter timeline text"
+                class="h-7 w-[150px] px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-label-sm text-light-on-surface dark:text-dark-on-surface"
+              >
+            </div>
+
+            <button type="submit" class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+              Apply
+            </button>
+
+            <button id="copy-timeline-link" type="button" class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-sm text-light-primary dark:text-dark-primary hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+              Copy link
+            </button>
+          </div>
+        </div>
+
+        <!-- Custom Date Inputs -->
+        <div id="timeline-custom-dates" class="{{ '' if timeline.selected_preset == 'custom' else 'hidden ' }}flex flex-wrap items-center gap-sm pt-xs">
+          <label class="inline-flex items-center gap-xs font-label text-label-sm text-light-secondary dark:text-dark-secondary">
+            <span>From</span>
+            <input type="date" name="from" value="{{ timeline.from_str }}" class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] text-light-on-surface dark:text-dark-on-surface font-mono text-mono-sm">
+          </label>
+          <label class="inline-flex items-center gap-xs font-label text-label-sm text-light-secondary dark:text-dark-secondary">
+            <span>To</span>
+            <input type="date" name="to" value="{{ timeline.to_str }}" class="h-7 px-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] text-light-on-surface dark:text-dark-on-surface font-mono text-mono-sm">
+          </label>
+          <button type="submit" class="h-7 px-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-sm">Apply range</button>
+        </div>
+      </form>
+
+      <!-- Summary Line -->
+      <div class="flex flex-wrap items-center justify-between gap-sm">
+        <div class="flex flex-wrap items-center gap-sm">
+          <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary tabular-nums">{{ timeline.summary_label }}</p>
+          {% if timeline.conversation_id %}
+          <span class="inline-flex items-center gap-xs px-sm py-0.5 rounded bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-mono text-[11px]">
+            Conversation: {{ timeline.conversation_id }}
+          </span>
+          {% endif %}
+        </div>
+        {% if timeline.has_active_filters %}
+        <a href="/timeline" class="font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline">Clear filters</a>
+        {% endif %}
+      </div>
+
+      <!-- Grouped Memory List -->
+      {% if timeline.day_groups %}
+      <div id="timeline-groups" class="flex flex-col gap-lg" data-selected-id="{{ timeline.selected_memory_id }}" data-csrf-token="{{ csrf_token }}">
+        {% for group in timeline.day_groups %}
+        <section data-day-group class="flex flex-col gap-xs">
+          <div class="flex items-center gap-sm py-xs">
+            <h3 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums whitespace-nowrap">{{ group.header_label }}</h3>
+            <div class="h-px flex-1 bg-light-border dark:bg-dark-border"></div>
+          </div>
+
+          <div class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+            {% for item in group.items %}
+            <button
+              type="button"
+              data-timeline-row
+              data-memory-id="{{ item.id }}"
+              data-detail="{{ item.detail_json }}"
+              class="w-full min-h-9 px-md py-xs flex items-center justify-between gap-md text-left hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change"
+            >
+              <div class="flex items-center gap-sm min-w-0 flex-1">
+                <span class="px-sm py-xs rounded-sm bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm shrink-0">{{ item.kind_label }}</span>
+                <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate">{{ item.fact }}</span>
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary shrink-0">{{ item.attribute }}</span>
+              </div>
+              <div class="flex items-center gap-md shrink-0">
+                {% if item.status == 'active' %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap">
+                  {{ icon("check_circle", "w-3.5 h-3.5") }}
+                  <span>Active</span>
+                </span>
+                {% elif item.status == 'quarantined' %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-review dark:bg-dark-status-review text-light-on-status-review dark:text-dark-on-status-review font-label text-label-sm whitespace-nowrap">
+                  {{ icon("schedule", "w-3.5 h-3.5") }}
+                  <span>Waiting for review</span>
+                </span>
+                {% elif item.status == 'superseded' %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-replaced dark:bg-dark-status-replaced text-light-on-status-replaced dark:text-dark-on-status-replaced font-label text-label-sm whitespace-nowrap">
+                  {{ icon("swap_horiz", "w-3.5 h-3.5") }}
+                  <span>Replaced</span>
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-rejected dark:bg-dark-status-rejected text-light-on-status-rejected dark:text-dark-on-status-rejected font-label text-label-sm whitespace-nowrap">
+                  {{ icon("block", "w-3.5 h-3.5") }}
+                  <span>Rejected</span>
+                </span>
+                {% endif %}
+
+                <span title="{{ item.client_label }}" class="text-light-secondary dark:text-dark-secondary inline-flex items-center">
+                  {% if item.client_source == 'claude_code' %}
+                  {{ icon("terminal", "w-4 h-4") }}
+                  {% elif item.client_source == 'export' %}
+                  {{ icon("upload_file", "w-4 h-4") }}
+                  {% else %}
+                  {{ icon("chat_bubble_outline", "w-4 h-4") }}
+                  {% endif %}
+                </span>
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-10 text-right">{{ item.time_label }}</span>
+              </div>
+            </button>
+            {% endfor %}
+          </div>
+        </section>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div id="timeline-empty-state" class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-2xl text-center">
+        <p class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+          {{ "No memories match these filters." if timeline.has_active_filters else "No captured memories yet." }}
+        </p>
+        <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary mt-xs">
+          {% if timeline.has_active_filters %}
+          Try clearing filters or selecting All time.
+          {% else %}
+          Memories extracted from connected tools appear here chronologically.
+          {% endif %}
+        </p>
+      </div>
+      {% endif %}
+    </main>
+
+    <!-- Memory Detail Drawer (400px) -->
+    <aside
+      id="detail-drawer"
+      aria-label="Memory details"
+      tabindex="-1"
+      class="hidden fixed right-0 top-[52px] bottom-0 lg:static w-[400px] shrink-0 bg-light-surface dark:bg-dark-surface border-l-[1.5px] border-[#C7C5BC] dark:border-[#474742] flex flex-col justify-between z-20 shadow-lg lg:shadow-none overflow-y-auto"
+    >
+      <div class="p-lg flex flex-col gap-lg">
+        <div class="flex items-start justify-between gap-md">
+          <div class="flex flex-col gap-sm min-w-0">
+            <h2 id="drawer-fact" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface text-balance"></h2>
+            <div class="flex flex-wrap items-center gap-sm">
+              <span id="drawer-kind" class="px-sm py-xs rounded-sm bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm"></span>
+              <span id="drawer-status" class="inline-flex items-center px-sm py-xs rounded-md bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-on-surface dark:text-dark-on-surface font-label text-label-sm whitespace-nowrap"></span>
+            </div>
+          </div>
+          <button id="close-drawer" type="button" aria-label="Close detail panel" class="inline-flex items-center justify-center w-7 h-7 rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle shrink-0">
+            {{ icon("close", "w-[18px] h-[18px]") }}
+          </button>
+        </div>
+
+        <dl class="divide-y divide-light-border dark:divide-dark-border border-y border-light-border dark:border-dark-border text-body-sm">
+          <div class="py-sm flex items-center justify-between gap-md">
+            <dt class="text-light-secondary dark:text-dark-secondary">Captured</dt>
+            <dd id="drawer-captured" class="text-light-on-surface dark:text-dark-on-surface tabular-nums"></dd>
+          </div>
+          <div id="drawer-timing-row" class="hidden py-sm flex items-center justify-between gap-md">
+            <dt class="text-light-secondary dark:text-dark-secondary">Stated timing</dt>
+            <dd id="drawer-timing" class="text-light-on-surface dark:text-dark-on-surface"></dd>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <dt class="text-light-secondary dark:text-dark-secondary">Attribute</dt>
+            <dd id="drawer-attribute" class="text-light-on-surface dark:text-dark-on-surface"></dd>
+          </div>
+          <div class="py-sm flex items-center justify-between gap-md">
+            <dt class="text-light-secondary dark:text-dark-secondary">Source</dt>
+            <dd id="drawer-source" class="text-light-on-surface dark:text-dark-on-surface"></dd>
+          </div>
+          <div id="drawer-conversation-row" class="hidden py-sm flex items-center justify-between gap-md">
+            <dt class="text-light-secondary dark:text-dark-secondary">Conversation</dt>
+            <dd>
+              <a id="drawer-open-conv" href="/timeline" class="px-sm py-xs rounded bg-light-surface-subtle dark:bg-dark-surface-subtle border border-light-border dark:border-dark-border font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:opacity-80 inline-block">Open</a>
+            </dd>
+          </div>
+        </dl>
+
+        <section id="drawer-evidence-section" class="hidden flex flex-col gap-xs">
+          <h3 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Evidence</h3>
+          <blockquote id="drawer-evidence" class="p-md rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border border-l-2 border-l-light-primary dark:border-l-dark-primary text-body-sm text-light-on-surface dark:text-dark-on-surface text-pretty"></blockquote>
+        </section>
+
+        <section class="flex flex-col gap-sm">
+          <h3 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">History</h3>
+          <ul id="drawer-history" class="flex flex-col gap-sm text-body-sm text-light-secondary dark:text-dark-secondary"></ul>
+        </section>
+
+        <p id="drawer-error" role="alert" class="hidden font-body text-label-sm text-light-on-status-rejected dark:text-dark-on-status-rejected"></p>
+      </div>
+
+      <footer class="p-lg border-t border-light-border dark:border-dark-border flex items-center justify-between gap-md">
+        <button id="drawer-edit-btn" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change">
+          Edit
+        </button>
+        <button id="drawer-forget-btn" type="button" class="px-md py-sm rounded text-light-on-status-rejected dark:text-dark-on-status-rejected font-label text-label-md hover:bg-light-status-rejected dark:hover:bg-dark-status-rejected transition-colors duration-state-change">
+          Forget
+        </button>
+      </footer>
+    </aside>
+  </div>
+</div>
+{% include "_edit_modal.html" %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/edit-modal.js"></script>
+<script src="/static/js/timeline.js"></script>
+{% endblock %}

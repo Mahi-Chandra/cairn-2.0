@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+
+{% block content %}
+<!-- Greeting Header -->
+<header class="flex flex-col gap-xs pb-md border-b-[1.5px] border-[#C7C5BC] dark:border-[#474742]">
+  <h1 class="font-editorial text-[36px] leading-[1.15] font-normal tracking-[-0.02em] text-light-on-background dark:text-dark-on-background">Hello, {{ user_greeting_name }}</h1>
+  <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Overview · Everything {{ product_name }} remembers across your AI tools</p>
+</header>
+
+<!-- 4 Compact Navigable Stat Tiles -->
+<section aria-label="Memory summary" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-md items-stretch">
+  <a href="/timeline?status=active" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+    <div class="flex items-center justify-between">
+      <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Active memories</span>
+      <span class="text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors inline-flex items-center">{{ icon("arrow_forward", "w-4 h-4") }}</span>
+    </div>
+    <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ overview.active_count }}</p>
+    <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Browse timeline</span>
+  </a>
+
+  <a href="/review" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-light-primary dark:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+    <div class="flex items-center justify-between">
+      <span class="font-label text-label-sm text-light-on-primary-tint dark:text-dark-on-primary-tint">Waiting for review</span>
+      <span class="text-light-primary dark:text-dark-primary inline-flex items-center">{{ icon("arrow_forward", "w-4 h-4") }}</span>
+    </div>
+    <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ overview.pending_review_count }}</p>
+    <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Open review queue</span>
+  </a>
+
+  <a href="/timeline?status=superseded" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+    <div class="flex items-center justify-between">
+      <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Replaced</span>
+      <span class="text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors inline-flex items-center">{{ icon("arrow_forward", "w-4 h-4") }}</span>
+    </div>
+    <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ overview.replaced_count }}</p>
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors">View replaced</span>
+  </a>
+
+  <a href="/raw-inputs" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+    <div class="flex items-center justify-between">
+      <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Last capture</span>
+      <span class="text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors inline-flex items-center">{{ icon("arrow_forward", "w-4 h-4") }}</span>
+    </div>
+    <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums">{{ overview.last_capture_relative }}</p>
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors">Inspect raw inputs</span>
+  </a>
+</section>
+
+<!-- Two Columns: Recent activity & Services -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-lg items-start">
+  <!-- Left Column: Recent activity -->
+  <section class="lg:col-span-2 bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded flex flex-col">
+    <div class="px-lg py-md border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38] flex items-center justify-between">
+      <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface">Recent activity</h2>
+      <a href="/timeline" class="inline-flex items-center gap-xs font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline">
+        <span>View timeline</span>
+        <span class="inline-flex items-center">{{ icon("arrow_forward", "w-3.5 h-3.5") }}</span>
+      </a>
+    </div>
+
+    {% if overview.recent_items %}
+    <div class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+      {% for item in overview.recent_items %}
+      <a href="/timeline?selected={{ item.id }}" class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+        <div class="flex items-center gap-md min-w-0">
+          <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0">{{ item.time_label }}</span>
+          <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate">{{ item.client_label }}</span>
+          <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate">{{ item.fact }}</span>
+        </div>
+        {% if item.status == 'active' %}
+        <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap shrink-0">
+          {{ icon("check_circle", "w-3.5 h-3.5") }}
+          <span>{{ item.status_label }}</span>
+        </span>
+        {% elif item.status == 'quarantined' %}
+        <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-sm whitespace-nowrap shrink-0">
+          {{ icon("schedule", "w-3.5 h-3.5") }}
+          <span>{{ item.status_label }}</span>
+        </span>
+        {% elif item.status == 'superseded' %}
+        <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-replaced dark:bg-dark-status-replaced text-light-on-status-replaced dark:text-dark-on-status-replaced font-label text-label-sm whitespace-nowrap shrink-0">
+          {{ icon("swap_horiz", "w-3.5 h-3.5") }}
+          <span>{{ item.status_label }}</span>
+        </span>
+        {% else %}
+        <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-rejected dark:bg-dark-status-rejected text-light-on-status-rejected dark:text-dark-on-status-rejected font-label text-label-sm whitespace-nowrap shrink-0">
+          {{ icon("block", "w-3.5 h-3.5") }}
+          <span>{{ item.status_label }}</span>
+        </span>
+        {% endif %}
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="px-lg py-xl text-center">
+      <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">No captured memories yet.</p>
+      <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary mt-xs">Connect an AI tool using an <a href="/keys" class="text-light-primary dark:text-dark-primary hover:underline">API key</a> to start capturing context.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Right Column: Services -->
+  <section class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded flex flex-col">
+    <div class="px-lg py-md border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38]">
+      <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface">Services</h2>
+    </div>
+
+    <div class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+      <div class="px-lg py-md flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+          <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Extraction</span>
+        </div>
+        <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">{{ overview.llm_provider_label }}, Connected</span>
+      </div>
+
+      <div class="px-lg py-md flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+          <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Embeddings</span>
+        </div>
+        <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">{{ overview.embeddings_provider_label }}, Connected</span>
+      </div>
+
+      <div class="px-lg py-md flex items-center justify-between gap-md">
+        <div class="flex items-center gap-sm">
+          <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+          <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">Database</span>
+        </div>
+        <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">PostgreSQL, Connected</span>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -153,7 +153,7 @@ def _login_via_mock_google(
         follow_redirects=False,
     )
     assert callback_resp.status_code == 303
-    assert callback_resp.headers["location"] == "/keys"
+    assert callback_resp.headers["location"] == "/overview"
     post_login_cookie = callback_resp.cookies.get(SESSION_COOKIE_NAME)
     assert post_login_cookie is not None
     assert post_login_cookie != pre_login_cookie
@@ -201,7 +201,7 @@ def test_login_unconfigured_and_signed_out_redirects(
             assert "Login not configured" in login_resp.text
             assert "Content-Security-Policy" in login_resp.headers
 
-            for path in ("/keys", "/review", "/memories", "/raw-inputs"):
+            for path in ("/overview", "/keys", "/review", "/memories", "/raw-inputs"):
                 redir = client.get(path, follow_redirects=False)
                 assert redir.status_code == 303
                 assert redir.headers["location"] == "/login"
@@ -279,9 +279,11 @@ def test_google_login_state_nonce_rotation_cookie_flags_and_logout(
     keys_page = console_client.get("/keys")
     assert keys_page.status_code == 200
     assert "first@example.com" in keys_page.text
-    assert 'href="/keys" class="active"' in keys_page.text
+    assert 'href="/keys"' in keys_page.text
+    assert 'aria-current="page"' in keys_page.text
+    assert 'href="/overview"' in keys_page.text
     assert 'href="/review"' in keys_page.text
-    assert 'href="/memories"' in keys_page.text
+    assert 'href="/timeline"' in keys_page.text
     assert 'href="/raw-inputs"' in keys_page.text
     csrf = _extract_csrf(keys_page.text)
 
@@ -998,12 +1000,27 @@ def test_console_raw_inputs_inspect_delete_retention_csrf_and_t11(
     page = console_client.get("/raw-inputs")
     assert page.status_code == 200
     assert '<script>alert("xss")</script>' not in page.text
-    assert "&lt;script&gt;alert(&#34;xss&#34;)&lt;/script&gt;" in page.text
+    assert "Note with " not in page.text
     assert "30 days" in page.text
     assert 'id="confirm-dialog"' in page.text
     assert "data-confirm=" in page.text
     assert "script-src 'self'" in page.headers.get("Content-Security-Policy", "")
     csrf = _extract_csrf(page.text)
+
+    # On-demand text fetch returns raw message safely and enforces T11 across users.
+    raw_text_resp = console_client.get(
+        f"/raw-inputs/{kept_raw_id}/text",
+        headers={"Accept": "application/json"},
+    )
+    assert raw_text_resp.status_code == 200
+    assert raw_text_resp.json()["text"] == 'Note with <script>alert("xss")</script> raw text.'
+    assert (
+        console_client.get(
+            f"/raw-inputs/{other_raw_id}/text",
+            headers={"Accept": "application/json"},
+        ).status_code
+        == 404
+    )
 
     # CSRF check & T11 cross-user 404.
     assert (

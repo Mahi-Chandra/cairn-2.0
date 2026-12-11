@@ -1,0 +1,61 @@
+{% from "_icons.html" import icon -%}
+<!-- Shared Edit Memory Dialog (Save disabled until Step 8 re-supersession) -->
+<div id="edit-memory-modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title" class="hidden fixed inset-0 z-50 flex items-center justify-center p-lg bg-black/50 backdrop-blur-[2px]">
+  <div class="w-full max-w-[480px] bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded-lg p-xl flex flex-col gap-md shadow-lg">
+    <div class="flex items-center justify-between gap-md">
+      <h2 id="edit-modal-title" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Edit memory</h2>
+      <button id="edit-close-btn" type="button" aria-label="Close dialog" class="inline-flex items-center justify-center w-8 h-8 rounded text-light-secondary dark:text-dark-secondary hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+        {{ icon("close", "w-4 h-4") }}
+      </button>
+    </div>
+
+    <div class="flex flex-col gap-md">
+      <label class="flex flex-col gap-xs">
+        <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Memory</span>
+        <textarea
+          id="edit-fact-input"
+          rows="3"
+          class="w-full p-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-md focus:outline-none focus:border-light-primary dark:focus:border-dark-primary"
+        ></textarea>
+      </label>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-sm">
+        <label class="flex flex-col gap-xs">
+          <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Kind</span>
+          <select
+            id="edit-kind-select"
+            class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm"
+          >
+            <option value="fact">Fact</option>
+            <option value="preference">Preference</option>
+            <option value="decision">Decision</option>
+            <option value="project">Project</option>
+            <option value="goal">Goal</option>
+          </select>
+        </label>
+
+        <label class="flex flex-col gap-xs">
+          <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Attribute</span>
+          <input
+            id="edit-attribute-input"
+            type="text"
+            class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm"
+          >
+        </label>
+      </div>
+
+      <div id="edit-preview-box" class="hidden p-md rounded bg-light-status-review dark:bg-dark-status-review border border-light-border dark:border-dark-border flex flex-col gap-xs">
+        <span class="font-label text-label-sm text-light-on-status-review dark:text-dark-on-status-review">What will change</span>
+        <p id="edit-preview-text" class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface"></p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-sm pt-sm border-t border-light-border dark:border-dark-border">
+      <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary">Available after Step 8</span>
+      <div class="flex items-center gap-sm">
+        <button id="edit-cancel-btn" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Cancel</button>
+        <button id="edit-save-btn" type="button" disabled title="Available after Step 8" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md opacity-50 cursor-not-allowed">Save</button>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,272 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in (Dark) — Cairn</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#2F7D6D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-tint': '#EAF4F1',
+        'light-on-primary-tint': '#1E554A',
+        'light-background': '#FAFAF9',
+        'light-on-background': '#1C1C1A',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1C1C1A',
+        'light-surface-subtle': '#F3F2EF',
+        'light-on-surface-subtle': '#5F5E5A',
+        'light-secondary': '#5F5E5A',
+        'light-on-secondary': '#FFFFFF',
+        'light-border': '#E5E4E0',
+        'light-status-active': '#EEF6F1',
+        'light-on-status-active': '#1E6343',
+        'light-status-review': '#FDF5E6',
+        'light-on-status-review': '#8A5600',
+        'light-status-replaced': '#F1F0EC',
+        'light-on-status-replaced': '#5F5E5A',
+        'light-status-rejected': '#FCEEEE',
+        'light-on-status-rejected': '#9E2A2B',
+        'dark-primary': '#5FB8A5',
+        'dark-on-primary': '#11221E',
+        'dark-primary-tint': '#1B2D29',
+        'dark-on-primary-tint': '#89D5C2',
+        'dark-background': '#161615',
+        'dark-on-background': '#EDEDEA',
+        'dark-surface': '#1F1F1D',
+        'dark-on-surface': '#EDEDEA',
+        'dark-surface-subtle': '#262623',
+        'dark-on-surface-subtle': '#A3A29C',
+        'dark-secondary': '#A3A29C',
+        'dark-on-secondary': '#161615',
+        'dark-border': '#2E2E2B',
+        'dark-status-active': '#192B22',
+        'dark-on-status-active': '#6FD09E',
+        'dark-status-review': '#2E2414',
+        'dark-on-status-review': '#E6B45E',
+        'dark-status-replaced': '#262623',
+        'dark-on-status-replaced': '#A3A29C',
+        'dark-status-rejected': '#311A1B',
+        'dark-on-status-rejected': '#E88B8C',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'md': '6px',
+        'DEFAULT': '8px',
+        'lg': '8px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+      },
+      fontFamily: {
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+</head>
+<body class="bg-dark-background text-dark-on-background font-body antialiased">
+  <main class="min-h-[1024px] relative overflow-hidden flex flex-col items-center justify-center p-lg bg-[#07080A]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Subtle Deep Space Nebula Glow -->
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_28%,rgba(95,184,165,0.10),transparent_45%),radial-gradient(circle_at_85%_72%,rgba(167,153,209,0.09),transparent_48%)]" aria-hidden="true"></div>
+    <!-- Procedural Space Contour-Ribbon Background -->
+    <canvas id="cosmic-ribbons" class="pointer-events-none absolute inset-0 w-full h-full" aria-hidden="true"></canvas>
+
+    <div class="relative z-10 w-full max-w-[380px] flex flex-col items-center gap-lg">
+      <!-- Centered Glassmorphic Card -->
+      <section class="w-full bg-[#151618]/55 backdrop-blur-2xl border border-white/15 ring-1 ring-inset ring-white/10 rounded-2xl p-xl flex flex-col items-center text-center gap-lg shadow-[0_24px_64px_rgba(0,0,0,0.65)]">
+        <div class="flex flex-col items-center gap-sm">
+          <div class="w-12 h-12 rounded-xl bg-dark-primary-tint/80 border border-dark-primary/30 flex items-center justify-center shadow-sm">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="text-dark-primary" aria-hidden="true">
+              <path d="M2.75 17.8C2.75 15.8 4.8 14.8 7.4 14.9C9.9 15 11.4 16 11.3 17.7C11.2 19.3 9.3 20.2 6.8 20.1C4.3 20 2.75 19.3 2.75 17.8Z" fill="currentColor" fill-opacity="0.16"></path>
+              <path d="M8.6 12C8.6 10.2 10.4 9.4 12.7 9.5C15 9.6 16.4 10.5 16.3 12.1C16.2 13.6 14.4 14.4 12.2 14.3C10 14.2 8.6 13.4 8.6 12Z" fill="currentColor" fill-opacity="0.28"></path>
+              <path d="M14.3 6.5C14.3 5 15.8 4.3 17.8 4.4C19.8 4.5 21 5.3 20.9 6.6C20.8 7.9 19.3 8.6 17.4 8.5C15.5 8.4 14.3 7.7 14.3 6.5Z" fill="currentColor" fill-opacity="0.45"></path>
+            </svg>
+          </div>
+          <h1 class="font-title text-title-lg text-dark-on-surface" data-design-text-token="title-lg">Cairn</h1>
+        </div>
+
+        <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary text-pretty" data-design-text-token="body-md">
+          One memory for every AI tool you use. You review what it keeps.
+        </p>
+
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full h-10 px-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md inline-flex items-center justify-center gap-sm hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"></path>
+          </svg>
+          <span data-design-text-token="label-md">Sign in with Google</span>
+        </button>
+
+        <p class="font-body text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">
+          Sign in to review your memories.
+        </p>
+      </section>
+
+      <footer class="flex items-center justify-center gap-lg text-label-sm text-light-secondary dark:text-dark-secondary">
+        <a href="#" class="hover:text-light-on-background dark:hover:text-dark-on-background" data-design-text-token="label-sm">Docs</a>
+        <a href="#" class="hover:text-light-on-background dark:hover:text-dark-on-background" data-design-text-token="label-sm">Privacy</a>
+      </footer>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const canvas = document.getElementById('cosmic-ribbons');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+
+      function draw() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        function drawRibbon(cfg) {
+          const { lines, steps, baseX, baseY, spanX, spanY, spread, freq1, freq2, phase, amp1, amp2, color, baseAlpha, vertical } = cfg;
+          for (let i = 0; i < lines; i++) {
+            const tLine = i / (lines - 1);
+            const alpha = baseAlpha * (0.22 + 0.78 * Math.sin(tLine * Math.PI));
+            ctx.beginPath();
+            ctx.strokeStyle = `rgba(${color}, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = (i % 7 === 0) ? 1.2 : 0.68;
+
+            for (let s = 0; s <= steps; s++) {
+              const u = s / steps;
+              const fold = Math.sin(u * Math.PI * freq1 + phase + tLine * 1.9) * amp1
+                         + Math.cos(u * Math.PI * freq2 - phase * 0.7 + tLine * 2.7) * amp2;
+              const pinch = 0.28 + 0.72 * Math.sin(u * Math.PI * 1.45 + tLine * 1.25);
+              const offset = (tLine - 0.5) * spread * pinch + fold;
+
+              let x, y;
+              if (vertical) {
+                y = baseY + u * spanY;
+                x = baseX + u * spanX + offset;
+              } else {
+                x = baseX + u * spanX;
+                y = baseY + u * spanY + offset;
+              }
+              if (s === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+        }
+
+        // Left primary dense cosmic fold
+        drawRibbon({
+          lines: 88, steps: 110, vertical: true,
+          baseX: w * 0.08, baseY: -h * 0.1, spanX: w * 0.07, spanY: h * 1.2,
+          spread: w * 0.28, freq1: 2.3, freq2: 3.6, phase: 0.4,
+          amp1: w * 0.06, amp2: w * 0.028, color: '234, 236, 232', baseAlpha: 0.48
+        });
+
+        // Left secondary overlapping teal fold
+        drawRibbon({
+          lines: 64, steps: 100, vertical: true,
+          baseX: w * 0.16, baseY: -h * 0.08, spanX: -w * 0.06, spanY: h * 1.16,
+          spread: w * 0.20, freq1: 2.8, freq2: 4.2, phase: 1.9,
+          amp1: w * 0.045, amp2: w * 0.022, color: '95, 184, 165', baseAlpha: 0.36
+        });
+
+        // Left lower swirling contour lobe
+        drawRibbon({
+          lines: 72, steps: 100, vertical: false,
+          baseX: -w * 0.08, baseY: h * 0.78, spanX: w * 0.65, spanY: h * 0.34,
+          spread: h * 0.38, freq1: 2.5, freq2: 3.9, phase: 1.7,
+          amp1: h * 0.07, amp2: h * 0.032, color: '95, 184, 165', baseAlpha: 0.38
+        });
+
+        // Right primary dense cosmic fold
+        drawRibbon({
+          lines: 92, steps: 110, vertical: true,
+          baseX: w * 0.85, baseY: -h * 0.1, spanX: -w * 0.09, spanY: h * 1.2,
+          spread: w * 0.30, freq1: 2.6, freq2: 4.1, phase: 2.4,
+          amp1: w * 0.068, amp2: w * 0.032, color: '234, 236, 232', baseAlpha: 0.48
+        });
+
+        // Right secondary lavender harmonic fold
+        drawRibbon({
+          lines: 60, steps: 100, vertical: false,
+          baseX: w * 0.52, baseY: -h * 0.08, spanX: w * 0.58, spanY: h * 0.42,
+          spread: h * 0.30, freq1: 2.2, freq2: 3.4, phase: 3.9,
+          amp1: h * 0.055, amp2: h * 0.026, color: '167, 153, 209', baseAlpha: 0.34
+        });
+
+        // Right lower sweeping fold
+        drawRibbon({
+          lines: 56, steps: 95, vertical: false,
+          baseX: w * 0.54, baseY: h * 0.76, spanX: w * 0.56, spanY: -h * 0.24,
+          spread: h * 0.28, freq1: 2.4, freq2: 3.7, phase: 5.1,
+          amp1: h * 0.055, amp2: h * 0.025, color: '95, 184, 165', baseAlpha: 0.32
+        });
+
+        // Interconnected filament bridges across center behind glass card
+        drawRibbon({
+          lines: 28, steps: 100, vertical: false,
+          baseX: -w * 0.04, baseY: h * 0.43, spanX: w * 1.08, spanY: h * 0.15,
+          spread: h * 0.22, freq1: 1.9, freq2: 3.1, phase: 0.9,
+          amp1: h * 0.075, amp2: h * 0.035, color: '95, 184, 165', baseAlpha: 0.28
+        });
+
+        // Subtle starlight nodes
+        const stars = [
+          [0.36, 0.22], [0.44, 0.16], [0.58, 0.19], [0.64, 0.31],
+          [0.33, 0.68], [0.42, 0.81], [0.59, 0.78], [0.68, 0.64],
+          [0.24, 0.46], [0.75, 0.43], [0.51, 0.12], [0.49, 0.88],
+          [0.39, 0.36], [0.62, 0.54], [0.29, 0.28], [0.71, 0.74]
+        ];
+        stars.forEach(([sx, sy], idx) => {
+          ctx.beginPath();
+          ctx.arc(w * sx, h * sy, idx % 3 === 0 ? 1.8 : 1.15, 0, Math.PI * 2);
+          ctx.fillStyle = idx % 2 === 0 ? 'rgba(234, 236, 232, 0.60)' : 'rgba(95, 184, 165, 0.65)';
+          ctx.fill();
+        });
+      }
+
+      draw();
+      window.addEventListener('resize', draw);
+    })();
+  </script>
+
+
+</body></html>
