@@ -1,0 +1,411 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Overview — Cairn</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#2F7D6D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-tint': '#EAF4F1',
+        'light-on-primary-tint': '#1E554A',
+        'light-background': '#FAFAF9',
+        'light-on-background': '#1C1C1A',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1C1C1A',
+        'light-surface-subtle': '#F3F2EF',
+        'light-on-surface-subtle': '#5F5E5A',
+        'light-secondary': '#5F5E5A',
+        'light-on-secondary': '#FFFFFF',
+        'light-border': '#E5E4E0',
+        'light-status-active': '#EEF6F1',
+        'light-on-status-active': '#1E6343',
+        'light-status-review': '#FDF5E6',
+        'light-on-status-review': '#8A5600',
+        'light-status-replaced': '#F1F0EC',
+        'light-on-status-replaced': '#5F5E5A',
+        'light-status-rejected': '#FCEEEE',
+        'light-on-status-rejected': '#9E2A2B',
+        'dark-primary': '#5FB8A5',
+        'dark-on-primary': '#11221E',
+        'dark-primary-tint': '#1B2D29',
+        'dark-on-primary-tint': '#89D5C2',
+        'dark-background': '#161615',
+        'dark-on-background': '#EDEDEA',
+        'dark-surface': '#1F1F1D',
+        'dark-on-surface': '#EDEDEA',
+        'dark-surface-subtle': '#262623',
+        'dark-on-surface-subtle': '#A3A29C',
+        'dark-secondary': '#A3A29C',
+        'dark-on-secondary': '#161615',
+        'dark-border': '#2E2E2B',
+        'dark-status-active': '#192B22',
+        'dark-on-status-active': '#6FD09E',
+        'dark-status-review': '#2E2414',
+        'dark-on-status-review': '#E6B45E',
+        'dark-status-replaced': '#262623',
+        'dark-on-status-replaced': '#A3A29C',
+        'dark-status-rejected': '#311A1B',
+        'dark-on-status-rejected': '#E88B8C',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'md': '6px',
+        'DEFAULT': '8px',
+        'lg': '8px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+      },
+      fontFamily: {
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,400;6..72,500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Top Bar (52px) -->
+    <header class="h-[52px] shrink-0 bg-light-surface dark:bg-dark-surface border-b-[1.5px] border-[#C7C5BC] dark:border-[#474742] px-lg flex items-center justify-between gap-lg">
+      <!-- Left: Logo -->
+      <a href="#" class="flex items-center gap-sm text-light-on-surface dark:text-dark-on-surface shrink-0">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="text-light-primary dark:text-dark-primary" aria-hidden="true"><path d="M2.75 17.8C2.75 15.8 4.8 14.8 7.4 14.9C9.9 15 11.4 16 11.3 17.7C11.2 19.3 9.3 20.2 6.8 20.1C4.3 20 2.75 19.3 2.75 17.8Z" fill="currentColor" fill-opacity="0.14"></path><path d="M8.6 12C8.6 10.2 10.4 9.4 12.7 9.5C15 9.6 16.4 10.5 16.3 12.1C16.2 13.6 14.4 14.4 12.2 14.3C10 14.2 8.6 13.4 8.6 12Z" fill="currentColor" fill-opacity="0.26"></path><path d="M14.3 6.5C14.3 5 15.8 4.3 17.8 4.4C19.8 4.5 21 5.3 20.9 6.6C20.8 7.9 19.3 8.6 17.4 8.5C15.5 8.4 14.3 7.7 14.3 6.5Z" fill="currentColor" fill-opacity="0.42"></path></svg>
+        <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Cairn</span>
+      </a>
+
+      <!-- Center: Search -->
+      <div class="flex-1 max-w-[380px]">
+        <div data-component-id="input-field-search" data-component-type="input-field" data-component-variant="search" class="relative flex items-center">
+          <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary absolute left-md pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search memories" aria-label="Search memories" class="w-full h-8 pl-2xl pr-md rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface placeholder:text-light-secondary dark:placeholder:text-dark-secondary border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary">
+        </div>
+      </div>
+
+      <!-- Right: Date/Time, Theme Toggle & Avatar Menu -->
+      <div class="flex items-center gap-sm shrink-0 relative">
+        <div id="live-datetime" class="hidden sm:inline-flex items-center gap-xs h-8 px-sm rounded bg-light-background dark:bg-dark-background border-[1.5px] border-[#C7C5BC] dark:border-[#474742] text-light-secondary dark:text-dark-secondary font-label text-label-sm tabular-nums whitespace-nowrap" aria-label="Current date and time">
+          <span class="material-symbols-outlined text-[15px] text-light-primary dark:text-dark-primary" aria-hidden="true">schedule</span>
+          <span id="live-datetime-text">Fri, Dec 11 · 2:48 PM</span>
+        </div>
+
+        <button id="theme-toggle" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle theme" class="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface dark:bg-dark-surface text-light-secondary dark:text-dark-secondary border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dark_mode</span>
+        </button>
+
+        <button id="avatar-btn" type="button" aria-label="Account menu" aria-expanded="false" class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:opacity-90 transition-opacity duration-state-change">
+          <span data-design-text-token="label-md">U</span>
+        </button>
+
+        <div id="avatar-menu" class="hidden absolute right-0 top-10 w-52 bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-xs z-30 shadow-sm">
+          <div class="px-sm py-sm border-b border-light-border dark:border-dark-border">
+            <p class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">User</p>
+            <p class="font-body text-label-sm text-light-secondary dark:text-dark-secondary truncate" data-design-text-token="label-sm">user@gmail.com</p>
+          </div>
+          <button type="button" class="w-full text-left px-sm py-sm mt-xs rounded text-body-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary" aria-hidden="true">logout</span>
+            <span data-design-text-token="body-sm">Sign out</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- App Shell Body -->
+    <div class="flex flex-1 min-h-[calc(1024px-52px)]" data-stitch-vh="min-h-[calc(1024px-52px)]===min-h-[calc(100vh-52px)]">
+      <!-- Left Sidebar (220px) -->
+      <aside class="w-[220px] shrink-0 bg-light-background dark:bg-dark-background border-r-[1.5px] border-[#C7C5BC] dark:border-[#474742] p-md flex flex-col gap-lg">
+        <!-- Space Switcher -->
+        
+
+        <!-- Primary Navigation -->
+        <nav aria-label="Primary" class="flex flex-col gap-lg">
+          <div class="flex flex-col gap-xs">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Memory</span>
+            <a href="#" aria-current="page" class="h-8 px-sm rounded bg-light-primary-tint dark:bg-dark-primary-tint border border-light-primary/30 dark:border-dark-primary/30 text-light-on-primary-tint dark:text-dark-on-primary-tint flex items-center gap-sm font-label text-label-md">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">home</span>
+              <span data-design-text-token="label-md">Overview</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">view_agenda</span>
+              <span data-design-text-token="label-md">Timeline</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center justify-between font-label text-label-md transition-colors duration-state-change">
+              <span class="flex items-center gap-sm">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">fact_check</span>
+                <span data-design-text-token="label-md">Review</span>
+              </span>
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-sm tabular-nums">
+                <span data-design-text-token="label-sm">7</span>
+              </span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">System</span>
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+              <span data-design-text-token="label-md">Raw inputs</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">key</span>
+              <span data-design-text-token="label-md">API keys</span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Preferences</span>
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">palette</span>
+              <span data-design-text-token="label-md">Theme</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">info</span>
+              <span data-design-text-token="label-md">About</span>
+            </a>
+          </div>
+        </nav>
+      </aside>
+
+      <!-- Main Area -->
+      <main class="flex-1 p-xl max-w-[1120px] flex flex-col gap-xl">
+        <!-- Greeting Header -->
+        <header class="flex flex-col gap-xs pb-md border-b-[1.5px] border-[#C7C5BC] dark:border-[#474742]">
+          <h1 class="font-[&#39;Newsreader&#39;,Georgia,serif] text-[36px] leading-[1.15] font-normal tracking-[-0.02em] text-light-on-background dark:text-dark-on-background">Hello, User!</h1>
+          <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Overview · Everything Cairn remembers across your AI tools</p>
+        </header>
+
+        <!-- 4 Compact Navigable Stat Tiles -->
+        <section aria-label="Memory summary" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-md items-stretch">
+          <a href="#" data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">Active memories</span>
+              <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors" aria-hidden="true">arrow_forward</span>
+            </div>
+            <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="title-lg">142</p>
+            <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Browse timeline</span>
+          </a>
+
+          <a href="#" data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-light-primary dark:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-on-primary-tint dark:text-dark-on-primary-tint" data-design-text-token="label-sm">Waiting for review</span>
+              <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary" aria-hidden="true">arrow_forward</span>
+            </div>
+            <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="title-lg">7</p>
+            <span class="font-label text-label-sm text-light-primary dark:text-dark-primary">Open review queue</span>
+          </a>
+
+          <a href="#" data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">Replaced</span>
+              <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors" aria-hidden="true">arrow_forward</span>
+            </div>
+            <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="title-lg">23</p>
+            <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors">View replaced</span>
+          </a>
+
+          <a href="#" data-component-id="card-outlined" data-component-type="card" data-component-variant="outlined" class="group bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:border-light-primary dark:hover:border-dark-primary rounded p-lg flex flex-col justify-between gap-sm transition-colors duration-state-change">
+            <div class="flex items-center justify-between">
+              <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">Last capture</span>
+              <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors" aria-hidden="true">arrow_forward</span>
+            </div>
+            <p class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="title-lg">2 hours ago</p>
+            <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary group-hover:text-light-primary dark:group-hover:text-dark-primary transition-colors">Inspect raw inputs</span>
+          </a>
+        </section>
+
+        <!-- Two Columns: Recent activity & Services / Quick Jump -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-lg items-start">
+          <!-- Left Column: Recent activity -->
+          <section class="lg:col-span-2 bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded flex flex-col">
+            <div class="px-lg py-md border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38] flex items-center justify-between">
+              <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Recent activity</h2>
+              <a href="#" class="inline-flex items-center gap-xs font-label text-label-sm text-light-primary dark:text-dark-primary hover:underline" data-design-text-token="label-sm">
+                <span>View timeline</span>
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">arrow_forward</span>
+              </a>
+            </div>
+
+            <div class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+              <div class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+                <div class="flex items-center gap-md min-w-0">
+                  <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0" data-design-text-token="label-sm">14:20</span>
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate" data-design-text-token="label-sm">Claude Desktop</span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="body-md">Prefers short answers</span>
+                </div>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap shrink-0">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+                  <span data-design-text-token="label-sm">Active</span>
+                </span>
+              </div>
+
+              <div class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+                <div class="flex items-center gap-md min-w-0">
+                  <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0" data-design-text-token="label-sm">13:05</span>
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate" data-design-text-token="label-sm">Claude Code</span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="body-md">Working on a side project called Example Tracker</span>
+                </div>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap shrink-0">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+                  <span data-design-text-token="label-sm">Active</span>
+                </span>
+              </div>
+
+              <div class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+                <div class="flex items-center gap-md min-w-0">
+                  <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0" data-design-text-token="label-sm">11:40</span>
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate" data-design-text-token="label-sm">Claude Desktop</span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="body-md">Decided to store data in PostgreSQL</span>
+                </div>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-sm whitespace-nowrap shrink-0">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">schedule</span>
+                  <span data-design-text-token="label-sm">In review</span>
+                </span>
+              </div>
+
+              <div class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+                <div class="flex items-center gap-md min-w-0">
+                  <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0" data-design-text-token="label-sm">Dec 8</span>
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate" data-design-text-token="label-sm">Claude Code</span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="body-md">Uses Neovim as primary terminal editor</span>
+                </div>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-active dark:bg-dark-status-active text-light-on-status-active dark:text-dark-on-status-active font-label text-label-sm whitespace-nowrap shrink-0">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">check_circle</span>
+                  <span data-design-text-token="label-sm">Active</span>
+                </span>
+              </div>
+
+              <div class="px-lg py-sm min-h-[44px] flex items-center justify-between gap-md hover:bg-light-surface-subtle/60 dark:hover:bg-dark-surface-subtle/60 transition-colors">
+                <div class="flex items-center gap-md min-w-0">
+                  <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums w-12 shrink-0" data-design-text-token="label-sm">Dec 7</span>
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary w-28 shrink-0 truncate" data-design-text-token="label-sm">Import</span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="body-md">Lives in a sample city</span>
+                </div>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-replaced dark:bg-dark-status-replaced text-light-on-status-replaced dark:text-dark-on-status-replaced font-label text-label-sm whitespace-nowrap shrink-0">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">swap_horiz</span>
+                  <span data-design-text-token="label-sm">Replaced</span>
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Column: Services -->
+          <section class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded flex flex-col">
+            <div class="px-lg py-md border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38]">
+              <h2 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Services</h2>
+            </div>
+
+            <div class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38]">
+              <div class="px-lg py-md flex items-center justify-between gap-md">
+                <div class="flex items-center gap-sm">
+                  <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-md">Extraction</span>
+                </div>
+                <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">Anthropic, Connected</span>
+              </div>
+
+              <div class="px-lg py-md flex items-center justify-between gap-md">
+                <div class="flex items-center gap-sm">
+                  <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-md">Embeddings</span>
+                </div>
+                <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">Voyage, Connected</span>
+              </div>
+
+              <div class="px-lg py-md flex items-center justify-between gap-md">
+                <div class="flex items-center gap-sm">
+                  <span class="w-2 h-2 rounded-full bg-light-primary dark:bg-dark-primary shrink-0" aria-hidden="true"></span>
+                  <span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-md">Database</span>
+                </div>
+                <span class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">PostgreSQL, Connected</span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      function updateDateTime() {
+        var el = document.getElementById('live-datetime-text');
+        if (!el) return;
+        var now = new Date();
+        var datePart = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+        var timePart = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        el.textContent = datePart + ' · ' + timePart;
+      }
+      updateDateTime();
+      setInterval(updateDateTime, 15000);
+
+      var toggle = document.getElementById('theme-toggle');
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          var isDark = document.documentElement.classList.toggle('dark');
+          var icon = toggle.querySelector('.material-symbols-outlined');
+          if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+        });
+      }
+      var avatarBtn = document.getElementById('avatar-btn');
+      var avatarMenu = document.getElementById('avatar-menu');
+      if (avatarBtn && avatarMenu) {
+        avatarBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var open = avatarMenu.classList.toggle('hidden');
+          avatarBtn.setAttribute('aria-expanded', String(!open));
+        });
+        document.addEventListener('click', function () {
+          avatarMenu.classList.add('hidden');
+          avatarBtn.setAttribute('aria-expanded', 'false');
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
