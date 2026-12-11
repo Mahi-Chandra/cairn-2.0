@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     EXTRACTION_DAILY_CAP_PER_KEY: int = Field(default=500, ge=0)
     KEY_PREFIX: str = "ck"
     PRODUCT_NAME: str = "Cairn"
-    S1_SIMILARITY_THRESHOLD: float = Field(default=0.70, ge=0.0, le=1.0)
+    S1_SIMILARITY_THRESHOLD: float = Field(default=0.80, ge=0.0, le=1.0)
     RAW_INPUT_RETENTION_DAYS: int = Field(default=30, ge=1)
     MCP_ALLOWED_HOSTS: list[str] = []
     MCP_ALLOWED_ORIGINS: list[str] = []

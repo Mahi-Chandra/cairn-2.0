@@ -15,7 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.keys import Principal, create_api_key
-from app.config import EXPECTED_EMBED_DIM
+from app.config import EXPECTED_EMBED_DIM, get_settings
 from app.errors import (
     CairnError,
     ForbiddenByTrustError,
@@ -787,73 +787,102 @@ def test_low_effective_trust_instruction_uses_low_effective_trust_reason(
 def test_supersession_similarity_boundary_080_included_079_excluded_s1(
     db_session: Session,
 ) -> None:
-    """S1 boundary: cosine similarity 0.80 is included and 0.79 is excluded."""
+    """S1 boundary: default config threshold and explicit overrides include >= threshold and exclude below."""
     principal = _create_user_and_principal(db_session, max_trust="high")
+    threshold = get_settings().S1_SIMILARITY_THRESHOLD
+    below_default = round(threshold - 0.01, 2)
+
+    mem_default = _insert_memory(
+        db_session,
+        user_id=principal.user_id,
+        container_tag="boundary_default",
+        fact=f"Exactly {threshold:.2f} similarity",
+        embedding=_cosine_vector(threshold),
+    )
+    _insert_memory(
+        db_session,
+        user_id=principal.user_id,
+        container_tag="boundary_default",
+        fact=f"Below {below_default:.2f} similarity",
+        embedding=_cosine_vector(below_default),
+    )
     mem_080 = _insert_memory(
         db_session,
         user_id=principal.user_id,
-        container_tag="boundary",
+        container_tag="boundary_080",
         fact="Exactly 0.80 similarity",
         embedding=_cosine_vector(0.80),
     )
     _insert_memory(
         db_session,
         user_id=principal.user_id,
-        container_tag="boundary",
+        container_tag="boundary_080",
         fact="Just below 0.79 similarity",
         embedding=_cosine_vector(0.79),
     )
-    db_session.commit()
-
-    candidates = find_supersession_candidates(
-        db_session,
-        principal.user_id,
-        "boundary",
-        _cosine_vector(1.0),
-        similarity_threshold=0.80,
-    )
-    assert [c.id for c in candidates] == [mem_080.id]
-
     mem_070 = _insert_memory(
         db_session,
         user_id=principal.user_id,
-        container_tag="boundary_default",
+        container_tag="boundary_070",
         fact="Exactly 0.70 similarity",
         embedding=_cosine_vector(0.70),
     )
     _insert_memory(
         db_session,
         user_id=principal.user_id,
-        container_tag="boundary_default",
+        container_tag="boundary_070",
         fact="Below 0.69 similarity",
         embedding=_cosine_vector(0.69),
     )
     db_session.commit()
+
     default_candidates = find_supersession_candidates(
         db_session,
         principal.user_id,
         "boundary_default",
         _cosine_vector(1.0),
     )
-    assert [c.id for c in default_candidates] == [mem_070.id]
+    assert [c.id for c in default_candidates] == [mem_default.id]
+
+    candidates_080 = find_supersession_candidates(
+        db_session,
+        principal.user_id,
+        "boundary_080",
+        _cosine_vector(1.0),
+        similarity_threshold=0.80,
+    )
+    assert [c.id for c in candidates_080] == [mem_080.id]
+
+    candidates_070 = find_supersession_candidates(
+        db_session,
+        principal.user_id,
+        "boundary_070",
+        _cosine_vector(1.0),
+        similarity_threshold=0.70,
+    )
+    assert [c.id for c in candidates_070] == [mem_070.id]
 
 
 def test_supersession_similarity_threshold_top5_and_scoping_s1_t11(db_session: Session) -> None:
-    """S1 & T11: enforce cosine sim >=0.80, top-5 cap, and user/container/status scoping."""
+    """S1 & T11: enforce cosine sim >= S1 threshold, top-5 cap, and user/container/status scoping."""
     principal_a = _create_user_and_principal(db_session, max_trust="high", suffix="usera")
     principal_b = _create_user_and_principal(db_session, max_trust="high", suffix="userb")
+    threshold = get_settings().S1_SIMILARITY_THRESHOLD
+    below = round(threshold - 0.01, 2)
 
-    # Below-threshold active memory in same user/container (sim 0.79 < 0.80).
+    # Below-threshold active memory in same user/container (sim < S1 threshold).
     _insert_memory(
         db_session,
         user_id=principal_a.user_id,
         container_tag="work",
-        fact="Below threshold 0.79",
-        embedding=_cosine_vector(0.79),
+        fact=f"Below threshold {below:.2f}",
+        embedding=_cosine_vector(below),
     )
 
     # 7 above-threshold active memories in same user/container.
-    sims = [0.81, 0.85, 0.88, 0.91, 0.94, 0.97, 0.99]
+    sims = [
+        min(0.99, round(threshold + step, 2)) for step in (0.01, 0.05, 0.08, 0.11, 0.14, 0.17, 0.19)
+    ]
     for sim in sims:
         _insert_memory(
             db_session,
@@ -903,13 +932,8 @@ def test_supersession_similarity_threshold_top5_and_scoping_s1_t11(db_session: S
         "work",
         _cosine_vector(1.0),
     )
-    assert [c.fact for c in direct_candidates] == [
-        "Candidate sim 0.99",
-        "Candidate sim 0.97",
-        "Candidate sim 0.94",
-        "Candidate sim 0.91",
-        "Candidate sim 0.88",
-    ]
+    expected_top5 = [f"Candidate sim {sim:.2f}" for sim in sorted(sims, reverse=True)[:5]]
+    assert [c.fact for c in direct_candidates] == expected_top5
 
     spy = SpyProvider(
         extract_fn=lambda _t: [ExtractedFact(fact="New work fact", is_instruction=False)],
@@ -928,13 +952,7 @@ def test_supersession_similarity_threshold_top5_and_scoping_s1_t11(db_session: S
     assert result.counts.active == 1
     assert len(spy.judge_calls) == 5
     judged_existing = [existing for _new, existing in spy.judge_calls]
-    assert judged_existing == [
-        "Candidate sim 0.99",
-        "Candidate sim 0.97",
-        "Candidate sim 0.94",
-        "Candidate sim 0.91",
-        "Candidate sim 0.88",
-    ]
+    assert judged_existing == expected_top5
 
     for untouched in (other_container_mem, other_user_mem, quarantined_mem, superseded_mem):
         db_session.refresh(untouched)
