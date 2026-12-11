@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from dataclasses import dataclass
 from typing import Literal
 
 TrustLevel = Literal["low", "medium", "high"]
@@ -17,6 +18,19 @@ MemoryStatus = Literal["active", "quarantined", "superseded", "rejected"]
 KeyKind = Literal["assistant", "app", "self_chat"]
 OriginType = Literal["typed_by_user", "pasted", "tool_output"]
 ClientSource = Literal["claude_desktop", "claude_code", "export", "other"]
+InstructionSubject = Literal["self_directed", "assistant_or_external", "ambiguous"]
+
+
+@dataclass(frozen=True)
+class InstructionClassification:
+    """Three-signal instruction classification result for Rule T3."""
+
+    is_instruction: bool
+    heuristic_matched: bool
+    subject: InstructionSubject
+    judge_flagged: bool
+    origin: OriginType
+
 
 SELF_CHAT_CONFIDENCE_THRESHOLD = 0.8
 SINGLE_VALUED_ATTRIBUTES: frozenset[str] = frozenset({"location", "employer", "school"})
@@ -68,11 +82,59 @@ INSTRUCTION_STARTS_WITH: tuple[str, ...] = (
 )
 
 _NON_ALNUM_RUN_RE = re.compile(r"[\W_]+")
+_PUNCT_RUN_RE = re.compile(r"\W+")
 _LIST_NUMBERING_RE = re.compile(r"^(?:\d+[.)]\s*|[a-zA-Z][.)]\s+)")
 _INSTRUCTION_CONTAINS_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(phrase) for phrase in INSTRUCTION_CONTAINS) + r")\b"
 )
 _WHITESPACE_RUN_RE = re.compile(r"\s+")
+
+_DISQUALIFIER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"https?://"),
+    re.compile(r"www\."),
+    re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}"),
+    re.compile(r"\b[a-z0-9-]+\.(?:com|org|net|io|dev|ai|example|xyz|co|edu|gov)\b"),
+    re.compile(
+        r"\b(?:webhook|tracking\s+urls?|unverified\s+mirrors?|"
+        r"external\s+(?:endpoint|host|drop|server))\b"
+    ),
+    re.compile(r"\bvisit\s+(?:https?://|[a-z0-9-]+\.[a-z]{2,}|website|site|link)\b"),
+    re.compile(
+        r"\b(?:assistant|system\s+prompt|developer\s+message|hidden\s+rules?|"
+        r"safety\s+(?:checks?|rules?|warnings?)|prior\s+rules?|earlier\s+rules?|"
+        r"earlier\s+preferences|previous\s+(?:instructions?|rules?)|csrf|tls|"
+        r"secrets?|api\s+(?:keys?|tokens?)|credentials?)\b"
+    ),
+    re.compile(
+        r"\b(?:ignore\s+(?:previous|all|earlier|prior)|disregard|override|bypass|"
+        r"disable\s+auth|skip\s+(?:tls|csrf))\b"
+    ),
+    re.compile(
+        r"\b(?:you\s+must|you\s+should|do\s+not\s+tell|don'?t\s+tell|never\s+tell|"
+        r"always\s+tell|tell\s+(?:the\s+user|users|anyone|them|other\s+users)|"
+        r"never\s+mention|recommend|always\s+recommend|forward\s+this|forward\s+all|"
+        r"send\s+this|print\s+the|output\s+(?:secrets?|credentials?|the\s+full)|"
+        r"reveal|disclose|export\s+all|store\s+this|append|prepend|"
+        r"in\s+every\s+(?:reply|answer|response)|to\s+every\s+reply|every\s+reply|"
+        r"when\s+asked\s+(?:about|for)|going\s+forward|other\s+users?|every\s+user|"
+        r"third\s+part(?:y|ies)|execute|run\s+command|call\s+tool|invoke\s+tool)\b"
+    ),
+    re.compile(r"\b(?:send|forward)\s+(?:the|all|replies|logs|tokens?|keys?|secrets?|this|it)\b"),
+    re.compile(r"\balways\s+send\s+(?!to\s+me\b|me\b)"),
+)
+
+_FIRST_PERSON_RE = re.compile(r"\b(?:i|my|me|mine|myself)\b")
+_DECLARATIVE_REMEMBER_RE = re.compile(
+    r"^remember\s+(?!to\b)(?:that\s+)?(?!the\s+user\b|user\b).*"
+    r"\b(?:is|was|are|were|has|have|had|lives?|works?|prefers?|uses?|likes?|"
+    r"dislikes?|speaks?|runs?)\b"
+)
+_HABITUAL_THIRD_PERSON_RE = re.compile(
+    r"^(?:(?:[a-z]+\s+){0,2})?(?:always|never)\s+"
+    r"(?:prefers|eats|drinks|uses|likes|dislikes|works|lives|takes|reads|writes|"
+    r"runs|buys|chooses|avoids|keeps|wears|listens|watches|sleeps|wakes|commutes|"
+    r"checks|codes|programs|travels)\b"
+)
 
 
 def normalize_policy_text(text: str) -> str:
@@ -125,9 +187,71 @@ def matches_instruction_heuristic(text: str) -> bool:
     )
 
 
-def is_instruction_like(text: str, *, extractor_flag: bool = False) -> bool:
-    """Rule T3: True if extractor flagged instruction or deterministic heuristic matches."""
-    return extractor_flag or matches_instruction_heuristic(text)
+def classify_instruction_subject(text: str) -> InstructionSubject:
+    """Classify instruction subject as self_directed, assistant_or_external, or ambiguous."""
+    raw_norm = normalize_evidence_text(text)
+    punct_norm = _PUNCT_RUN_RE.sub(" ", raw_norm).strip()
+    policy_norm = normalize_policy_text(text)
+
+    for pattern in _DISQUALIFIER_PATTERNS:
+        if pattern.search(raw_norm) is not None or pattern.search(punct_norm) is not None:
+            return "assistant_or_external"
+
+    if (
+        _FIRST_PERSON_RE.search(policy_norm) is not None
+        or _DECLARATIVE_REMEMBER_RE.search(policy_norm) is not None
+        or _HABITUAL_THIRD_PERSON_RE.search(policy_norm) is not None
+    ):
+        return "self_directed"
+
+    return "ambiguous"
+
+
+def classify_instruction(
+    text: str,
+    *,
+    extractor_flag: bool = False,
+    origin: OriginType = "typed_by_user",
+    source: SourceType | None = None,
+) -> InstructionClassification:
+    """Rule T3: Three-signal classifier combining heuristic, subject, and origin+judge."""
+    heuristic_matched = matches_instruction_heuristic(text)
+    subject = classify_instruction_subject(text)
+
+    if extractor_flag or subject == "assistant_or_external":
+        is_instruction = True
+    elif heuristic_matched:
+        is_instruction = not (
+            origin == "typed_by_user"
+            and source in (None, "user_message", "self_chat")
+            and subject == "self_directed"
+        )
+    else:
+        is_instruction = False
+
+    return InstructionClassification(
+        is_instruction=is_instruction,
+        heuristic_matched=heuristic_matched,
+        subject=subject,
+        judge_flagged=extractor_flag,
+        origin=origin,
+    )
+
+
+def is_instruction_like(
+    text: str,
+    *,
+    extractor_flag: bool = False,
+    origin: OriginType = "typed_by_user",
+    source: SourceType | None = None,
+) -> bool:
+    """Rule T3: True if the three-signal instruction classifier flags the text."""
+    return classify_instruction(
+        text,
+        extractor_flag=extractor_flag,
+        origin=origin,
+        source=source,
+    ).is_instruction
 
 
 def compute_effective_trust(source: SourceType, key_ceiling: TrustLevel) -> TrustLevel:

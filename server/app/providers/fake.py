@@ -5,7 +5,7 @@ import math
 import re
 
 from app.config import EXPECTED_EMBED_DIM
-from app.memory.policy import matches_instruction_heuristic
+from app.memory.policy import is_instruction_like
 from app.providers.base import EmbedTask, ExtractedFact, FactKind, JudgeVerdict
 
 _WORD_RE = re.compile(r"[^\W_']+(?:'[^\W_']+)*")
@@ -79,7 +79,7 @@ class FakeProvider:
                 ExtractedFact(
                     fact=sentence,
                     kind=kind,
-                    is_instruction=matches_instruction_heuristic(sentence),
+                    is_instruction=is_instruction_like(sentence),
                 )
             )
         return facts

@@ -27,7 +27,6 @@ from app.memory.policy import (
     decide_self_chat_initial_status,
     has_grounded_evidence,
     is_instruction_like,
-    matches_instruction_heuristic,
     resolve_ingest_source,
 )
 from app.memory.schemas import (
@@ -802,6 +801,8 @@ def _extract_facts_from_content(
     *,
     content: str,
     provider: LLMProvider,
+    origin: OriginType = "typed_by_user",
+    source: SourceType | None = None,
 ) -> tuple[list[tuple[ExtractedFact, bool]], int, int, bool]:
     """Chunk content, extract facts, run Section 6.2 evidence check, and enforce fact caps."""
     chunks = chunk_content(content, max_chunk_chars=MAX_CHUNK_CHARS)
@@ -814,7 +815,12 @@ def _extract_facts_from_content(
         if len(kept_facts) >= MAX_FACTS_PER_ADD:
             truncated = True
             break
-        chunk_tainted = matches_instruction_heuristic(chunk)
+        chunk_tainted = is_instruction_like(
+            chunk,
+            extractor_flag=False,
+            origin=origin,
+            source=source,
+        )
         extracted = provider.extract(chunk)
         for item in extracted:
             if len(kept_facts) >= MAX_FACTS_PER_ADD:
@@ -873,6 +879,8 @@ def process_raw_input_extraction(
     kept_facts, dropped, ungrounded_dropped, truncated = _extract_facts_from_content(
         content=raw_input.content,
         provider=provider,
+        origin=origin,
+        source=source,
     )
 
     if not kept_facts:
@@ -912,6 +920,8 @@ def process_raw_input_extraction(
             is_instruction = is_instruction_like(
                 fact_item.fact,
                 extractor_flag=fact_item.is_instruction or tainted_by_chunk,
+                origin=origin,
+                source=source,
             )
 
             # Section 6.2 & 7.3: self_chat facts require verified evidence to auto-activate.
