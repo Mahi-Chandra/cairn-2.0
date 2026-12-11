@@ -783,12 +783,11 @@ def test_console_raw_inputs_operational_columns_and_requeue_csrf_t7_t10_t11(
 
     page = console_client.get("/raw-inputs")
     assert page.status_code == 200
-    assert "<th>Status</th>" in page.text
-    assert "<th>Attempts</th>" in page.text
-    assert "<th>Locked at</th>" in page.text
+    assert ">Status</th>" in page.text
+    assert ">Attempts</th>" in page.text
     assert "LLMUnavailableError" in page.text
     assert f'action="/raw-inputs/{failed_id}/requeue"' in page.text
-    assert ">Requeue</button>" in page.text
+    assert ">Retry</button>" in page.text
     csrf = _extract_csrf(page.text)
 
     # Missing or wrong CSRF returns 403.

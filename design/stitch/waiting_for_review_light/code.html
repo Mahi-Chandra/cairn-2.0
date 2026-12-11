@@ -1,0 +1,479 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Waiting for review — Cairn</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#2F7D6D',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-tint': '#EAF4F1',
+        'light-on-primary-tint': '#1E554A',
+        'light-background': '#FAFAF9',
+        'light-on-background': '#1C1C1A',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#1C1C1A',
+        'light-surface-subtle': '#F3F2EF',
+        'light-on-surface-subtle': '#5F5E5A',
+        'light-secondary': '#5F5E5A',
+        'light-on-secondary': '#FFFFFF',
+        'light-border': '#E5E4E0',
+        'light-status-active': '#EEF6F1',
+        'light-on-status-active': '#1E6343',
+        'light-status-review': '#FDF5E6',
+        'light-on-status-review': '#8A5600',
+        'light-status-replaced': '#F1F0EC',
+        'light-on-status-replaced': '#5F5E5A',
+        'light-status-rejected': '#FCEEEE',
+        'light-on-status-rejected': '#9E2A2B',
+        'dark-primary': '#5FB8A5',
+        'dark-on-primary': '#11221E',
+        'dark-primary-tint': '#1B2D29',
+        'dark-on-primary-tint': '#89D5C2',
+        'dark-background': '#161615',
+        'dark-on-background': '#EDEDEA',
+        'dark-surface': '#1F1F1D',
+        'dark-on-surface': '#EDEDEA',
+        'dark-surface-subtle': '#262623',
+        'dark-on-surface-subtle': '#A3A29C',
+        'dark-secondary': '#A3A29C',
+        'dark-on-secondary': '#161615',
+        'dark-border': '#2E2E2B',
+        'dark-status-active': '#192B22',
+        'dark-on-status-active': '#6FD09E',
+        'dark-status-review': '#2E2414',
+        'dark-on-status-review': '#E6B45E',
+        'dark-status-replaced': '#262623',
+        'dark-on-status-replaced': '#A3A29C',
+        'dark-status-rejected': '#311A1B',
+        'dark-on-status-rejected': '#E88B8C',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'md': '6px',
+        'DEFAULT': '8px',
+        'lg': '8px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+      },
+      fontFamily: {
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'title-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Top Bar (52px) -->
+    <header class="h-[52px] shrink-0 bg-light-surface dark:bg-dark-surface border-b border-light-border dark:border-dark-border px-lg flex items-center justify-between gap-lg">
+      <a href="#" class="flex items-center gap-sm text-light-on-surface dark:text-dark-on-surface shrink-0">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="text-light-primary dark:text-dark-primary" aria-hidden="true"><path d="M2.75 17.8C2.75 15.8 4.8 14.8 7.4 14.9C9.9 15 11.4 16 11.3 17.7C11.2 19.3 9.3 20.2 6.8 20.1C4.3 20 2.75 19.3 2.75 17.8Z" fill="currentColor" fill-opacity="0.14"></path><path d="M8.6 12C8.6 10.2 10.4 9.4 12.7 9.5C15 9.6 16.4 10.5 16.3 12.1C16.2 13.6 14.4 14.4 12.2 14.3C10 14.2 8.6 13.4 8.6 12Z" fill="currentColor" fill-opacity="0.26"></path><path d="M14.3 6.5C14.3 5 15.8 4.3 17.8 4.4C19.8 4.5 21 5.3 20.9 6.6C20.8 7.9 19.3 8.6 17.4 8.5C15.5 8.4 14.3 7.7 14.3 6.5Z" fill="currentColor" fill-opacity="0.42"></path></svg>
+        <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Cairn</span>
+      </a>
+
+      <div class="flex-1 max-w-[380px]">
+        <div data-component-id="input-field-search" data-component-type="input-field" data-component-variant="search" class="relative flex items-center">
+          <span class="material-symbols-outlined text-[16px] text-light-secondary dark:text-dark-secondary absolute left-md pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" placeholder="Search memories" aria-label="Search memories" class="w-full h-8 pl-2xl pr-md rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface placeholder:text-light-secondary dark:placeholder:text-dark-secondary border border-light-border dark:border-dark-border font-body text-body-sm focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary">
+        </div>
+      </div>
+
+      <div class="flex items-center gap-sm shrink-0">
+        <button id="theme-toggle" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle theme" class="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface dark:bg-dark-surface text-light-secondary dark:text-dark-secondary border border-light-border dark:border-dark-border hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">dark_mode</span>
+        </button>
+        <button type="button" aria-label="Account menu" class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint border border-light-border dark:border-dark-border font-label text-label-md">
+          <span data-design-text-token="label-md">M</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="flex flex-1 min-h-[calc(1024px-52px)]" data-stitch-vh="min-h-[calc(1024px-52px)]===min-h-[calc(100vh-52px)]">
+      <!-- Left Sidebar (220px) -->
+      <aside class="w-[220px] shrink-0 bg-light-background dark:bg-dark-background border-r-[1.5px] border-[#C7C5BC] dark:border-[#474742] p-md flex flex-col gap-lg">
+        <nav aria-label="Primary" class="flex flex-col gap-lg">
+          <div class="flex flex-col gap-xs">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Memory</span>
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">home</span>
+              <span data-design-text-token="label-md">Overview</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">view_agenda</span>
+              <span data-design-text-token="label-md">Timeline</span>
+            </a>
+
+            <a href="#" aria-current="page" class="h-8 px-sm rounded bg-light-primary-tint dark:bg-dark-primary-tint border border-light-primary/30 dark:border-dark-primary/30 text-light-on-primary-tint dark:text-dark-on-primary-tint flex items-center justify-between font-label text-label-md">
+              <span class="flex items-center gap-sm">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">fact_check</span>
+                <span data-design-text-token="label-md">Review</span>
+              </span>
+              <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-light-surface dark:bg-dark-surface text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-sm tabular-nums">
+                <span data-design-text-token="label-sm">7</span>
+              </span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">System</span>
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+              <span data-design-text-token="label-md">Raw inputs</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">key</span>
+              <span data-design-text-token="label-md">API keys</span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Preferences</span>
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">palette</span>
+              <span data-design-text-token="label-md">Theme</span>
+            </a>
+
+            <a href="#" class="h-8 px-sm rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm font-label text-label-md transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">info</span>
+              <span data-design-text-token="label-md">About</span>
+            </a>
+          </div>
+        </nav>
+      </aside>
+
+      <!-- Main Area -->
+      <main class="flex-1 p-xl pb-24 max-w-[1040px] flex flex-col gap-lg">
+        <!-- Header -->
+        <header class="flex flex-col gap-xs">
+          <div class="flex items-center gap-sm">
+            <h1 class="font-title text-title-lg text-light-on-background dark:text-dark-on-background" data-design-text-token="title-lg">Waiting for review</h1>
+            <span class="inline-flex items-center justify-center min-w-[24px] h-6 px-sm rounded-full bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-on-surface dark:text-dark-on-surface font-label text-label-sm tabular-nums" data-design-text-token="label-sm">7</span>
+          </div>
+          <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary" data-design-text-token="body-md">
+            Review what Cairn wants to keep. Nothing here counts until you approve it.
+          </p>
+        </header>
+
+        <!-- Filter Tabs -->
+        <div role="tablist" aria-label="Review categories" class="flex flex-wrap items-center gap-xs border-b border-light-border dark:border-dark-border pb-sm">
+          <button type="button" role="tab" aria-selected="true" class="h-8 px-md rounded bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-md">All</button>
+          <button type="button" role="tab" aria-selected="false" class="h-8 px-md rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle font-label text-label-md">Sensitive</button>
+          <button type="button" role="tab" aria-selected="false" class="h-8 px-md rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle font-label text-label-md">Conflicts</button>
+          <button type="button" role="tab" aria-selected="false" class="h-8 px-md rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle font-label text-label-md">Low confidence</button>
+          <button type="button" role="tab" aria-selected="false" class="h-8 px-md rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle font-label text-label-md">From import</button>
+        </div>
+
+        <!-- Group 1: From chat · Dec 9 -->
+        <section class="flex flex-col gap-md">
+          <h2 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">From chat · Dec 9</h2>
+
+          <!-- Card 1: Conflict item (checked) -->
+          <article class="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-lg flex items-start gap-md">
+            <input type="checkbox" checked aria-label="Select memory" class="mt-xs w-4 h-4 rounded-sm border-light-border dark:border-dark-border text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary">
+            <div class="flex-1 flex flex-col gap-md min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-sm">
+                <h3 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Decided to store data in PostgreSQL</h3>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-review dark:bg-dark-status-review text-light-on-status-review dark:text-dark-on-status-review font-label text-label-sm whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">compare_arrows</span>
+                  <span data-design-text-token="label-sm">Conflicts with a saved memory</span>
+                </span>
+              </div>
+
+              <!-- Side-by-side Conflict Comparison -->
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-sm">
+                <div class="p-md rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border flex flex-col gap-xs">
+                  <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">Saved now</span>
+                  <p class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-sm">Stores local project data in SQLite</p>
+                </div>
+                <div class="p-md rounded bg-light-primary-tint dark:bg-dark-primary-tint border border-light-border dark:border-dark-border flex flex-col gap-xs">
+                  <span class="font-label text-label-sm text-light-on-primary-tint dark:text-dark-on-primary-tint" data-design-text-token="label-sm">New</span>
+                  <p class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-sm">Decided to store data in PostgreSQL</p>
+                </div>
+              </div>
+
+              <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">&#34;I think we should store the data in PostgreSQL.&#34;</p>
+
+              <footer class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-light-border dark:border-dark-border">
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums" data-design-text-token="label-sm">Claude Desktop · Dec 9, 14:20</span>
+                <div class="flex items-center gap-sm">
+                  <button type="button" class="open-edit-btn px-sm py-xs rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-md">Edit</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve</button>
+                </div>
+              </footer>
+            </div>
+          </article>
+
+          <!-- Card 2: Sensitive item (checked) -->
+          <article class="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-lg flex items-start gap-md">
+            <input type="checkbox" checked aria-label="Select memory" class="mt-xs w-4 h-4 rounded-sm border-light-border dark:border-dark-border text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary">
+            <div class="flex-1 flex flex-col gap-sm min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-sm">
+                <h3 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Allergic to tree nuts</h3>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-status-review dark:bg-dark-status-review text-light-on-status-review dark:text-dark-on-status-review font-label text-label-sm whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">shield</span>
+                  <span data-design-text-token="label-sm">Sensitive: health</span>
+                </span>
+              </div>
+              <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">&#34;Please skip walnuts or almonds, I have a tree nut allergy.&#34;</p>
+              <footer class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-light-border dark:border-dark-border">
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums" data-design-text-token="label-sm">Claude Desktop · Dec 9, 11:05</span>
+                <div class="flex items-center gap-sm">
+                  <button type="button" class="open-edit-btn px-sm py-xs rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-md">Edit</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve</button>
+                </div>
+              </footer>
+            </div>
+          </article>
+
+          <!-- Card 3: Low confidence (checked) -->
+          <article class="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-lg flex items-start gap-md">
+            <input type="checkbox" checked aria-label="Select memory" class="mt-xs w-4 h-4 rounded-sm border-light-border dark:border-dark-border text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary">
+            <div class="flex-1 flex flex-col gap-sm min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-sm">
+                <h3 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Prefers FastAPI for small Python services</h3>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">help_outline</span>
+                  <span data-design-text-token="label-sm">Low confidence</span>
+                </span>
+              </div>
+              <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">&#34;FastAPI is probably fine for this prototype.&#34;</p>
+              <footer class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-light-border dark:border-dark-border">
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums" data-design-text-token="label-sm">Claude Code · Dec 9, 09:18</span>
+                <div class="flex items-center gap-sm">
+                  <button type="button" class="open-edit-btn px-sm py-xs rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-md">Edit</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve</button>
+                </div>
+              </footer>
+            </div>
+          </article>
+        </section>
+
+        <!-- Group 2: Import batch 3 · 48 items -->
+        <section class="flex flex-col gap-md">
+          <div class="flex items-center justify-between gap-md">
+            <h2 class="font-label text-label-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="label-sm">Import batch 3 · 48 items</h2>
+            <button id="open-bulk-btn" type="button" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+              Bulk approve batch
+            </button>
+          </div>
+
+          <article class="bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-lg flex items-start gap-md">
+            <input type="checkbox" aria-label="Select memory" class="mt-xs w-4 h-4 rounded-sm border-light-border dark:border-dark-border text-light-primary dark:text-dark-primary focus:ring-light-primary dark:focus:ring-dark-primary">
+            <div class="flex-1 flex flex-col gap-sm min-w-0">
+              <div class="flex flex-wrap items-center justify-between gap-sm">
+                <h3 class="font-title text-title-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-sm">Goal is to finish reading three architecture books this quarter</h3>
+                <span class="inline-flex items-center gap-xs px-sm py-xs rounded-md bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">upload_file</span>
+                  <span data-design-text-token="label-sm">Unclear source</span>
+                </span>
+              </div>
+              <p class="font-body text-body-sm text-light-secondary dark:text-dark-secondary" data-design-text-token="body-sm">&#34;Imported from chat archive (Nov 2026).&#34;</p>
+              <footer class="flex flex-wrap items-center justify-between gap-md pt-sm border-t border-light-border dark:border-dark-border">
+                <span class="font-body text-label-sm text-light-secondary dark:text-dark-secondary tabular-nums" data-design-text-token="label-sm">Import · Dec 8, 19:45</span>
+                <div class="flex items-center gap-sm">
+                  <button type="button" class="open-edit-btn px-sm py-xs rounded text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-md">Edit</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject</button>
+                  <button type="button" class="px-md py-xs rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve</button>
+                </div>
+              </footer>
+            </div>
+          </article>
+        </section>
+      </main>
+    </div>
+
+    <!-- Sticky Selection Bar -->
+    <div class="fixed bottom-0 left-[220px] right-0 bg-light-surface dark:bg-dark-surface border-t border-light-border dark:border-dark-border px-xl py-md flex items-center justify-between gap-md z-20">
+      <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface tabular-nums" data-design-text-token="label-md">3 selected</span>
+      <div class="flex items-center gap-sm">
+        <button type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Reject selected</button>
+        <button type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve selected</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Memory Dialog (480px) -->
+  <div id="edit-modal" class="hidden fixed inset-0 bg-black/35 flex items-center justify-center p-lg z-40" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+    <div class="w-full max-w-[480px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-xl flex flex-col gap-lg shadow-lg">
+      <h2 id="edit-title" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Edit memory</h2>
+
+      <div class="flex flex-col gap-md">
+        <label class="flex flex-col gap-xs">
+          <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">Text</span>
+          <textarea rows="2" class="w-full p-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-body text-body-md focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary">Decided to store data in PostgreSQL.</textarea>
+        </label>
+
+        <div class="grid grid-cols-2 gap-md">
+          <label class="flex flex-col gap-xs">
+            <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">Kind</span>
+            <select class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-body text-body-md focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary">
+              <option>Fact</option>
+              <option>Preference</option>
+              <option selected>Decision</option>
+              <option>Project</option>
+              <option>Goal</option>
+            </select>
+          </label>
+
+          <label class="flex flex-col gap-xs">
+            <span class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-md">Attribute</span>
+            <select id="edit-attribute" class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-body text-body-md focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary">
+              <option value="other" selected>other</option>
+              <option value="location">location</option>
+              <option value="editor">editor</option>
+              <option value="database">database</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="p-md rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border border-l-2 border-l-light-on-status-review dark:border-l-dark-on-status-review flex flex-col gap-xs">
+          <span class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface" data-design-text-token="label-sm">What will change</span>
+          <p id="what-will-change-text" class="font-body text-body-sm text-light-secondary dark:text-dark-secondary text-pretty" data-design-text-token="body-sm">
+            Saving checks for older memories with the same attribute. This memory would not replace any others.
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end gap-sm pt-sm border-t border-light-border dark:border-dark-border">
+        <button id="cancel-edit" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Cancel</button>
+        <button id="save-edit-btn" type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Save changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bulk Approval Preview Dialog (560px) -->
+  <div id="bulk-modal" class="hidden fixed inset-0 bg-black/35 flex items-center justify-center p-lg z-40" role="dialog" aria-modal="true" aria-labelledby="bulk-title">
+    <div class="w-full max-w-[560px] bg-light-surface dark:bg-dark-surface border border-light-border dark:border-dark-border rounded p-xl flex flex-col gap-lg shadow-lg">
+      <h2 id="bulk-title" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface" data-design-text-token="title-md">Approve 48 items from Import batch 3?</h2>
+
+      <div class="border border-light-border dark:border-dark-border rounded divide-y divide-light-border dark:divide-dark-border max-h-60 overflow-y-auto">
+        <label class="px-md py-sm flex items-center justify-between gap-md">
+          <span class="flex items-center gap-sm min-w-0">
+            <input type="checkbox" checked class="w-4 h-4 rounded-sm border-light-border text-light-primary">
+            <span class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface truncate">Prefers TypeScript over plain JavaScript</span>
+          </span>
+          <span class="px-sm py-xs rounded-sm bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm shrink-0">Preference</span>
+        </label>
+        <label class="px-md py-sm flex items-center justify-between gap-md">
+          <span class="flex items-center gap-sm min-w-0">
+            <input type="checkbox" checked class="w-4 h-4 rounded-sm border-light-border text-light-primary">
+            <span class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface truncate">Goal is to finish reading three architecture books</span>
+          </span>
+          <span class="px-sm py-xs rounded-sm bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm shrink-0">Goal</span>
+        </label>
+        <label class="px-md py-sm flex items-center justify-between gap-md">
+          <span class="flex items-center gap-sm min-w-0">
+            <input type="checkbox" checked class="w-4 h-4 rounded-sm border-light-border text-light-primary">
+            <span class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface truncate">Uses Neovim as primary terminal editor</span>
+          </span>
+          <span class="px-sm py-xs rounded-sm bg-light-surface-subtle dark:bg-dark-surface-subtle text-light-secondary dark:text-dark-secondary font-label text-label-sm shrink-0">Preference</span>
+        </label>
+        <div class="px-md py-sm bg-light-background dark:bg-dark-background text-label-sm text-light-secondary dark:text-dark-secondary">
+          Showing 20 of 48
+        </div>
+      </div>
+
+      <div class="p-md rounded bg-light-background dark:bg-dark-background border border-light-border dark:border-dark-border border-l-2 border-l-light-on-status-review dark:border-l-dark-on-status-review">
+        <p class="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface text-pretty" data-design-text-token="body-sm">
+          5 items are marked sensitive. They are not included in bulk approval. Review them one by one.
+        </p>
+      </div>
+
+      <div class="flex items-center justify-end gap-sm pt-sm border-t border-light-border dark:border-dark-border">
+        <button id="cancel-bulk" type="button" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-border dark:border-dark-border font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">Cancel</button>
+        <button id="confirm-bulk" type="button" class="px-md py-sm rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">Approve 43</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var toggle = document.getElementById('theme-toggle');
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          var isDark = document.documentElement.classList.toggle('dark');
+          var icon = toggle.querySelector('.material-symbols-outlined');
+          if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+        });
+      }
+      var editModal = document.getElementById('edit-modal');
+      var cancelEdit = document.getElementById('cancel-edit');
+      var attrSelect = document.getElementById('edit-attribute');
+      var changeText = document.getElementById('what-will-change-text');
+      var saveBtn = document.getElementById('save-edit-btn');
+      document.querySelectorAll('.open-edit-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () { editModal.classList.remove('hidden'); });
+      });
+      if (cancelEdit) cancelEdit.addEventListener('click', function () { editModal.classList.add('hidden'); });
+      if (saveBtn) saveBtn.addEventListener('click', function () { editModal.classList.add('hidden'); });
+      if (attrSelect) {
+        attrSelect.addEventListener('change', function () {
+          if (attrSelect.value === 'location') {
+            changeText.textContent = "Saving will replace one memory: 'Lives in a sample city' (saved Dec 2). It will move to History.";
+            saveBtn.textContent = 'Save and replace';
+          } else {
+            changeText.textContent = 'Saving checks for older memories with the same attribute. This memory would not replace any others.';
+            saveBtn.textContent = 'Save changes';
+          }
+        });
+      }
+      var bulkModal = document.getElementById('bulk-modal');
+      var openBulk = document.getElementById('open-bulk-btn');
+      var cancelBulk = document.getElementById('cancel-bulk');
+      var confirmBulk = document.getElementById('confirm-bulk');
+      if (openBulk) openBulk.addEventListener('click', function () { bulkModal.classList.remove('hidden'); });
+      if (cancelBulk) cancelBulk.addEventListener('click', function () { bulkModal.classList.add('hidden'); });
+      if (confirmBulk) confirmBulk.addEventListener('click', function () { bulkModal.classList.add('hidden'); });
+    })();
+  </script>
+
+
+</body></html>

@@ -1,56 +1,222 @@
+{% from "_icons.html" import icon -%}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-accent="sage-mist">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0b0c">
-  <title>{{ title }} - {{ product_name }} Console</title>
-  <link rel="stylesheet" href="/console/static/style.css?v=4">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ title }} — {{ product_name }}</title>
+  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css">
+  {% block extra_head %}{% endblock %}
 </head>
-<body>
-  <div class="bg" aria-hidden="true">
-    <div class="bg-scrim"></div>
-  </div>
-  <header>
-    <div class="header-inner">
-      <a class="brand-link" href="/">
-        <span>{{ product_name.lower() }}</span>
-        <span class="brand-sub">console</span>
+<body class="bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased">
+  <div class="min-h-screen flex flex-col">
+    <!-- Top Bar (52px) -->
+    <header class="h-[52px] shrink-0 bg-light-surface dark:bg-dark-surface border-b-[1.5px] border-[#C7C5BC] dark:border-[#474742] px-lg flex items-center justify-between gap-lg">
+      <!-- Left: Logo -->
+      <a href="/overview" class="flex items-center gap-sm text-light-on-surface dark:text-dark-on-surface shrink-0">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" class="text-light-primary dark:text-dark-primary" aria-hidden="true">
+          <path d="M2.75 17.8C2.75 15.8 4.8 14.8 7.4 14.9C9.9 15 11.4 16 11.3 17.7C11.2 19.3 9.3 20.2 6.8 20.1C4.3 20 2.75 19.3 2.75 17.8Z" fill="currentColor" fill-opacity="0.14"/>
+          <path d="M8.6 12C8.6 10.2 10.4 9.4 12.7 9.5C15 9.6 16.4 10.5 16.3 12.1C16.2 13.6 14.4 14.4 12.2 14.3C10 14.2 8.6 13.4 8.6 12Z" fill="currentColor" fill-opacity="0.26"/>
+          <path d="M14.3 6.5C14.3 5 15.8 4.3 17.8 4.4C19.8 4.5 21 5.3 20.9 6.6C20.8 7.9 19.3 8.6 17.4 8.5C15.5 8.4 14.3 7.7 14.3 6.5Z" fill="currentColor" fill-opacity="0.42"/>
+        </svg>
+        <span class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">{{ product_name }}</span>
       </a>
+
+      <!-- Center: Global Search -->
+      <form action="/timeline" method="get" class="flex-1 max-w-[380px]">
+        <div class="relative flex items-center">
+          <span class="text-light-secondary dark:text-dark-secondary absolute left-md pointer-events-none inline-flex items-center">
+            {{ icon("search", "w-4 h-4") }}
+          </span>
+          <input
+            type="search"
+            name="q"
+            value="{{ search_query | default('') }}"
+            placeholder="Search memories"
+            aria-label="Search memories"
+            class="w-full h-8 pl-2xl pr-md rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface placeholder:text-light-secondary dark:placeholder:text-dark-secondary border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm focus:outline-none focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary"
+          >
+        </div>
+      </form>
+
+      <!-- Right: Date/Time, Theme Toggle & Avatar Menu -->
+      <div class="flex items-center gap-sm shrink-0 relative">
+        <div id="live-datetime" class="hidden sm:inline-flex items-center gap-xs h-8 px-sm rounded bg-light-background dark:bg-dark-background border-[1.5px] border-[#C7C5BC] dark:border-[#474742] text-light-secondary dark:text-dark-secondary font-label text-label-sm tabular-nums whitespace-nowrap" aria-label="Current date and time">
+          <span class="text-light-primary dark:text-dark-primary inline-flex items-center">{{ icon("schedule", "w-[15px] h-[15px]") }}</span>
+          <span id="live-datetime-text"></span>
+        </div>
+
+        <button
+          id="theme-toggle"
+          type="button"
+          aria-label="Toggle theme"
+          class="inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface dark:bg-dark-surface text-light-secondary dark:text-dark-secondary border-[1.5px] border-[#C7C5BC] dark:border-[#474742] hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change"
+        >
+          <span data-theme-icon="light" class="hidden inline-flex items-center">{{ icon("light_mode", "w-[18px] h-[18px]") }}</span>
+          <span data-theme-icon="dark" class="inline-flex items-center">{{ icon("dark_mode", "w-[18px] h-[18px]") }}</span>
+        </button>
+
+        {% if current_user %}
+        <button
+          id="avatar-btn"
+          type="button"
+          aria-label="Account menu"
+          aria-expanded="false"
+          aria-controls="avatar-menu"
+          class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md hover:opacity-90 transition-opacity duration-state-change"
+        >
+          <span>{{ user_avatar_initial | default('U') }}</span>
+        </button>
+
+        <div id="avatar-menu" role="menu" aria-label="Account options" class="hidden absolute right-0 top-10 w-56 bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-xs z-30 shadow-sm">
+          <div class="px-sm py-sm border-b border-light-border dark:border-dark-border">
+            <p class="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
+              {{ current_user.name if current_user.name else user_greeting_name | default('Account') }}
+            </p>
+            <p class="font-body text-label-sm text-light-secondary dark:text-dark-secondary truncate">
+              {{ current_user.email }}
+            </p>
+          </div>
+          <form method="post" action="/logout" class="mt-xs">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button
+              type="submit"
+              role="menuitem"
+              class="w-full text-left px-sm py-sm rounded text-body-sm text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle flex items-center gap-sm"
+            >
+              <span class="text-light-secondary dark:text-dark-secondary inline-flex items-center">{{ icon("logout", "w-4 h-4") }}</span>
+              <span>Sign out</span>
+            </button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    </header>
+
+    <!-- App Shell Body -->
+    <div class="flex flex-1 min-h-[calc(100vh-52px)]">
       {% if current_user %}
-      <nav>
-        <a href="/about"{% if active_path == "/about" %} class="active"{% endif %}>What Cairn Knows</a>
-        <a href="/keys"{% if active_path == "/keys" %} class="active"{% endif %}>API Keys</a>
-        <a href="/review"{% if active_path == "/review" %} class="active"{% endif %}>Review Queue</a>
-        <a href="/memories"{% if active_path == "/memories" %} class="active"{% endif %}>Memories</a>
-        <a href="/raw-inputs"{% if active_path == "/raw-inputs" %} class="active"{% endif %}>Raw Inputs</a>
-        <span class="user-email">{{ current_user.email }}</span>
-        <form class="inline-form" method="post" action="/logout">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <button type="submit">Log out</button>
-        </form>
-      </nav>
-      {% else %}
-      <nav>
-        <a href="/">Home</a>
-      </nav>
+      {% set nav_active = "bg-light-primary-tint dark:bg-dark-primary-tint border border-light-primary/30 dark:border-dark-primary/30 text-light-on-primary-tint dark:text-dark-on-primary-tint" %}
+      {% set nav_idle = "text-light-secondary dark:text-dark-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle transition-colors duration-state-change" %}
+      <!-- Left Sidebar (220px, collapses on narrow screens) -->
+      <aside id="console-sidebar" class="cairn-sidebar w-[220px] shrink-0 bg-light-background dark:bg-dark-background border-r-[1.5px] border-[#C7C5BC] dark:border-[#474742] p-md flex flex-col gap-lg">
+        <nav aria-label="Primary" class="flex flex-col gap-lg">
+          <div class="flex flex-col gap-xs">
+            <span class="sidebar-section-heading px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Memory</span>
+
+            <a
+              href="/overview"
+              title="Overview"
+              {% if active_path == '/overview' %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path == '/overview' else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("home", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">Overview</span>
+            </a>
+
+            <a
+              href="/timeline"
+              title="Timeline"
+              {% if active_path in ['/timeline', '/memories'] %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path in ['/timeline', '/memories'] else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("view_agenda", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">Timeline</span>
+            </a>
+
+            <a
+              href="/review"
+              title="Review"
+              {% if active_path.startswith('/review') %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center justify-between font-label text-label-md {{ nav_active if active_path.startswith('/review') else nav_idle }}"
+            >
+              <span class="flex items-center gap-sm min-w-0">
+                <span class="inline-flex items-center shrink-0">{{ icon("fact_check", "w-[18px] h-[18px]") }}</span>
+                <span class="sidebar-label">Review</span>
+              </span>
+              <span id="sidebar-pending-count" class="sidebar-badge inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-light-primary-tint dark:bg-dark-primary-tint text-light-on-primary-tint dark:text-dark-on-primary-tint font-label text-label-sm tabular-nums">
+                {{ pending_review_count | default(0) }}
+              </span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="sidebar-section-heading px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">System</span>
+
+            <a
+              href="/raw-inputs"
+              title="Raw inputs"
+              {% if active_path.startswith('/raw-inputs') %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path.startswith('/raw-inputs') else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("description", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">Raw inputs</span>
+            </a>
+
+            <a
+              href="/keys"
+              title="API keys"
+              {% if active_path.startswith('/keys') %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path.startswith('/keys') else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("key", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">API keys</span>
+            </a>
+          </div>
+
+          <div class="flex flex-col gap-xs pt-sm border-t border-[#D6D4CC] dark:border-[#3D3D38]">
+            <span class="sidebar-section-heading px-sm font-label text-[11px] uppercase tracking-wider text-light-secondary dark:text-dark-secondary">Preferences</span>
+
+            <a
+              href="/themes"
+              title="Theme"
+              {% if active_path == '/themes' %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path == '/themes' else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("palette", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">Theme</span>
+            </a>
+
+            <a
+              href="/about"
+              title="About"
+              {% if active_path == '/about' %}aria-current="page"{% endif %}
+              class="sidebar-nav-link h-8 px-sm rounded flex items-center gap-sm font-label text-label-md {{ nav_active if active_path == '/about' else nav_idle }}"
+            >
+              <span class="inline-flex items-center shrink-0">{{ icon("info", "w-[18px] h-[18px]") }}</span>
+              <span class="sidebar-label">About</span>
+            </a>
+          </div>
+        </nav>
+      </aside>
       {% endif %}
-    </div>
-  </header>
-  <main>
-    {% block content %}{% endblock %}
-  </main>
 
-  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
-    <h3 id="confirm-title">Confirm deletion</h3>
-    <p id="confirm-message" class="muted">Do you really want to delete this?</p>
-    <div class="confirm-actions">
-      <button id="confirm-no" type="button">No</button>
-      <button id="confirm-yes" type="button" class="danger">Confirm</button>
+      {% block main_container %}
+      <main class="flex-1 min-w-0 p-xl max-w-[1120px] flex flex-col gap-xl">
+        {% block content %}{% endblock %}
+      </main>
+      {% endblock %}
     </div>
-  </dialog>
+  </div>
 
-  <script src="/console/static/console.js" defer></script>
+  <!-- Shared Confirmation Dialog -->
+  <div id="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" class="hidden fixed inset-0 z-50 flex items-center justify-center p-lg bg-black/50 backdrop-blur-[2px]">
+    <div class="w-full max-w-[420px] bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded-lg p-xl flex flex-col gap-md shadow-lg">
+      <h2 id="confirm-title" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Confirm action</h2>
+      <p id="confirm-message" class="font-body text-body-md text-light-secondary dark:text-dark-secondary"></p>
+      <div class="flex items-center justify-end gap-sm pt-sm">
+        <button id="confirm-cancel" type="button" class="h-9 px-md rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+          Cancel
+        </button>
+        <button id="confirm-submit" type="button" class="h-9 px-md rounded bg-light-status-rejected dark:bg-dark-status-rejected border border-light-on-status-rejected/30 dark:border-dark-on-status-rejected/30 text-light-on-status-rejected dark:text-dark-on-status-rejected font-label text-label-md hover:opacity-90">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/console-shell.js"></script>
+  {% block extra_scripts %}{% endblock %}
 </body>
 </html>

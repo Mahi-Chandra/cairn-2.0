@@ -1,121 +1,112 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="page-stack">
-  <div class="card">
-    <div class="section-head">
-      <h2>Filter Memories</h2>
-      <span class="muted">Showing {{ memories | length }} item(s) in <code>{{ selected_status }}</code></span>
-    </div>
-    <form method="get" action="/memories">
-      <div class="table-wrap">
-        <table class="create-key-table">
-          <tbody>
-            <tr>
-              <th><label for="mem-status">Status</label></th>
-              <td class="field-control">
-                <div class="select-wrap">
-                  <select id="mem-status" name="status">
-                    {% for st in statuses %}
-                    <option value="{{ st }}"{% if st == selected_status %} selected{% endif %}>{{ st }}</option>
-                    {% endfor %}
-                  </select>
-                  <svg class="select-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
-                </div>
-              </td>
-              <td class="field-help muted">Lifecycle state: active, quarantined, superseded, or rejected.</td>
-            </tr>
-            <tr>
-              <th><label for="mem-container">Container</label></th>
-              <td class="field-control">
-                <input id="mem-container" type="text" name="container_tag" value="{{ selected_container }}" placeholder="all">
-              </td>
-              <td class="field-help muted">Scope results to a single container tag, or leave blank for all.</td>
-            </tr>
-            <tr>
-              <th>Action</th>
-              <td class="field-control" colspan="2">
-                <button type="submit" class="primary">Filter</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </form>
-  </div>
+{% from "_icons.html" import icon %}
 
-  <div class="card fill-card">
-    <h2>Stored Memories</h2>
-    {% if memories %}
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Fact</th>
-            <th>Kind / Attribute</th>
-            <th>Source / Client</th>
-            <th>Trust</th>
-            <th>Status</th>
-            <th>Corroborations</th>
-            <th>Created</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for mem in memories %}
-          <tr>
-            <td class="fact-cell">
-              <div>{{ mem.fact }}</div>
-              {% set prior = history_by_memory_id.get(mem.id, []) %}
-              {% if prior %}
-              <div class="muted">
-                {% for old in prior %}
-                <div>Replaced ({{ old.superseded_at.strftime("%Y-%m-%d") }}): {{ old.fact }}</div>
-                {% endfor %}
-              </div>
-              {% endif %}
-            </td>
-            <td>
-              <span class="badge">{{ mem.kind }}</span>
-              <span class="badge">{{ mem.attribute }}</span>
-            </td>
-            <td>
-              <span class="badge">{{ mem.source }}</span>
-              <span class="badge">{{ mem.client_source }}</span>
-            </td>
-            <td><span class="badge">{{ mem.trust }}</span></td>
-            <td>
-              <span class="badge">{{ mem.status }}</span>
-              {% if mem.unverified %}<span class="badge">UNVERIFIED</span>{% endif %}
-              {% if mem.is_instruction %}<span class="badge">instruction_like</span>{% endif %}
-              {% if mem.sensitive %}<span class="badge">sensitive</span>{% endif %}
-            </td>
-            <td class="nowrap">{{ mem.corroboration_count }}</td>
-            <td class="nowrap muted">{{ mem.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</td>
-            <td class="actions-cell">
-              {% if mem.status == "superseded" %}
-              <form class="inline-form" method="post" action="/memories/{{ mem.id }}/restore">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="primary">Restore</button>
-              </form>
-              {% endif %}
-              <form class="inline-form" method="post" action="/memories/{{ mem.id }}/forget" data-confirm-title="Forget memory" data-confirm="Do you really want to forget this memory? This permanently deletes it.">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="danger">Forget</button>
-              </form>
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% if next_page_url %}
-    <p class="action-links">
-      <a href="{{ next_page_url }}">Next page &rarr;</a>
+{% block content %}
+<header class="flex flex-wrap items-start justify-between gap-md">
+  <div class="flex flex-col gap-xs">
+    <h1 class="font-title text-title-lg text-light-on-background dark:text-dark-on-background">Memories</h1>
+    <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">
+      Showing {{ memories | length }} item(s) in <span class="font-mono text-mono-sm">{{ selected_status }}</span>
     </p>
-    {% endif %}
-    {% else %}
-    <p class="muted">No memories found for the selected filter.</p>
-    {% endif %}
   </div>
+  <a href="/timeline" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+    Open Timeline
+  </a>
+</header>
+
+<form method="get" action="/memories" class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded p-lg flex flex-wrap items-end gap-md">
+  <label class="flex flex-col gap-xs">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Status</span>
+    <select id="mem-status" name="status" class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm">
+      {% for st in statuses %}
+      <option value="{{ st }}"{% if st == selected_status %} selected{% endif %}>{{ st }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <label class="flex flex-col gap-xs flex-1 min-w-[180px]">
+    <span class="font-label text-label-sm text-light-secondary dark:text-dark-secondary">Container</span>
+    <input id="mem-container" type="text" name="container_tag" value="{{ selected_container }}" placeholder="all" class="h-9 px-sm rounded bg-light-background dark:bg-dark-background text-light-on-surface dark:text-dark-on-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-body text-body-sm">
+  </label>
+
+  <button type="submit" class="h-9 px-md rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md hover:opacity-90">
+    Filter
+  </button>
+</form>
+
+<section class="bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] rounded overflow-x-auto">
+  {% if memories %}
+  <table class="w-full text-left border-collapse">
+    <thead>
+      <tr class="border-b-[1.5px] border-[#D6D4CC] dark:border-[#3D3D38] text-label-sm text-light-secondary dark:text-dark-secondary">
+        <th class="px-lg py-md font-label">Fact</th>
+        <th class="px-lg py-md font-label">Kind / Attribute</th>
+        <th class="px-lg py-md font-label">Source</th>
+        <th class="px-lg py-md font-label">Trust</th>
+        <th class="px-lg py-md font-label">Status</th>
+        <th class="px-lg py-md font-label text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-[#D6D4CC] dark:divide-[#3D3D38] text-body-sm">
+      {% for mem in memories %}
+      <tr>
+        <td class="px-lg py-md text-light-on-surface dark:text-dark-on-surface max-w-[360px]">
+          <p class="font-body text-body-md">{{ mem.fact }}</p>
+          {% set prior = history_by_memory_id.get(mem.id, []) %}
+          {% if prior %}
+          <div class="mt-xs text-label-sm text-light-secondary dark:text-dark-secondary">
+            {% for old in prior %}
+            <p>Replaced ({{ old.superseded_at.strftime("%Y-%m-%d") }}): {{ old.fact }}</p>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </td>
+        <td class="px-lg py-md whitespace-nowrap">
+          <span class="px-xs py-0.5 rounded bg-light-surface-subtle dark:bg-dark-surface-subtle font-label text-label-sm text-light-secondary dark:text-dark-secondary">{{ mem.kind }}</span>
+          <span class="px-xs py-0.5 rounded bg-light-surface-subtle dark:bg-dark-surface-subtle font-label text-label-sm text-light-secondary dark:text-dark-secondary">{{ mem.attribute }}</span>
+        </td>
+        <td class="px-lg py-md text-light-secondary dark:text-dark-secondary whitespace-nowrap">{{ mem.client_source }}</td>
+        <td class="px-lg py-md text-light-secondary dark:text-dark-secondary whitespace-nowrap">{{ mem.trust }}</td>
+        <td class="px-lg py-md whitespace-nowrap">
+          <span class="px-sm py-xs rounded-md bg-light-surface-subtle dark:bg-dark-surface-subtle font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">{{ mem.status }}</span>
+        </td>
+        <td class="px-lg py-md text-right whitespace-nowrap">
+          <div class="inline-flex items-center gap-md">
+            {% if mem.status == "superseded" %}
+            <form method="post" action="/memories/{{ mem.id }}/restore" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="font-label text-label-md text-light-primary dark:text-dark-primary hover:underline">Restore</button>
+            </form>
+            {% endif %}
+            <form
+              method="post"
+              action="/memories/{{ mem.id }}/forget"
+              data-confirm-title="Forget memory"
+              data-confirm="Forget this memory? It will be removed from search and future answers."
+              data-confirm-action="Forget"
+              class="inline"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="font-label text-label-md text-light-on-status-rejected dark:text-dark-on-status-rejected hover:underline">Forget</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="px-lg py-2xl text-center">
+    <p class="font-body text-body-md text-light-secondary dark:text-dark-secondary">No memories found for the selected filter.</p>
+  </div>
+  {% endif %}
+</section>
+
+{% if next_page_url %}
+<div class="flex justify-end">
+  <a href="{{ next_page_url }}" class="px-md py-sm rounded bg-light-surface dark:bg-dark-surface border-[1.5px] border-[#C7C5BC] dark:border-[#474742] font-label text-label-md text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-subtle dark:hover:bg-dark-surface-subtle">
+    Next page
+  </a>
 </div>
+{% endif %}
 {% endblock %}

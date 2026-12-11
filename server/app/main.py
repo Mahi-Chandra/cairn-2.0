@@ -214,6 +214,11 @@ def create_app() -> FastAPI:
         StaticFiles(directory=str(CONSOLE_STATIC_DIR)),
         name="console_static",
     )
+    application.mount(
+        "/static",
+        StaticFiles(directory=str(CONSOLE_STATIC_DIR)),
+        name="static",
+    )
     application.include_router(v1_router)
     application.include_router(console_router)
     _mount_mcp(application)
