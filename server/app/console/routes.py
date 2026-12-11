@@ -331,6 +331,24 @@ def overview_page(
     )
 
 
+@router.get("/themes", response_model=None)
+def themes_page(
+    request: Request,
+    db: Session = Depends(get_db),  # noqa: B008
+) -> Response:
+    """Render the Theme mode and accent selector page (per-device localStorage)."""
+    user = _load_session_user(db, request)
+    if user is None:
+        return RedirectResponse(url="/login", status_code=303)
+    return _render_console(
+        request,
+        "themes.html",
+        title="Theme",
+        current_user=user,
+        db=db,
+    )
+
+
 @router.get("/about", response_model=None)
 def about_page(
     request: Request,

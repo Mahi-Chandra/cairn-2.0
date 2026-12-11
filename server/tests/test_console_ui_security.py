@@ -443,3 +443,32 @@ def test_timeline_tree_filters_drawer_forget_and_xss_safety_step4(
     assert forget_json.json()["status"] == "ok"
     with session_factory() as db:
         assert db.get(Memory, goal_id) is None
+
+
+def test_themes_page_accents_and_mode_controls_step5(
+    ui_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/themes requires auth and renders Light/Dark/System plus all 6 Stitch accents."""
+    assert ui_client.get("/themes", follow_redirects=False).status_code == 303
+
+    _login_via_mock_google(
+        ui_client,
+        monkeypatch,
+        sub="sub-themes",
+        email="themes@example.com",
+        name="Theme User",
+    )
+
+    resp = ui_client.get("/themes")
+    assert resp.status_code == 200
+    assert "Saved on this device." in resp.text
+    for accent_name in (
+        "Sage Mist",
+        "Soft Lavender",
+        "Dusty Rose",
+        "Periwinkle Sky",
+        "Warm Apricot",
+        "Moss Meadow",
+    ):
+        assert accent_name in resp.text
